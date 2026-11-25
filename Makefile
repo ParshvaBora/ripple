@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial study model app
+.PHONY: setup lint test feasibility report graph graph-trial study volatility model app
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -37,6 +37,10 @@ graph-trial:
 # P2 real event study on the frozen graph (refuses to run if graph/ no longer matches the lock).
 study:
 	uv run python -m ripple.study --config configs/prototype.yaml
+
+# Pre-registered volatility spillover test (docs/DECISIONS.md).
+volatility:
+	uv run python -m ripple.study.volatility --config configs/prototype.yaml
 
 # P3 learned model, walk-forward by year (same events as P2; graph lock checked).
 model:

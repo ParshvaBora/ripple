@@ -88,3 +88,19 @@ def test_shuffle_keeps_degrees_and_embedding_graph_drops_same_firm():
     emb = np.array([[1, 0], [1, 0], [0.8, 0.6]], float)
     e = graphs.embedding_graph(emb, np.array(["GOOG", "GOOGL", "MSFT"]), n=3)
     assert ("GOOG", "GOOGL") not in set(zip(e["ticker_a"], e["ticker_b"], strict=True))
+
+
+def test_volatility_excess_is_positive_only_after_the_shock():
+    from ripple.study import volatility
+
+    T = 120
+    sar = pd.DataFrame(np.full((T, 2), 1.0), columns=["A", "B"])
+    sar.loc[81:85, "B"] = 3.0  # B moves 3x more than usual on days 1-5 after the shock
+    vlook = power.CarLookup(sar.abs())
+    ev = pd.DataFrame(
+        {"pos": [80], "ticker": ["A"], "sign": [1.0], "date": pd.to_datetime(["2020-06-01"])}
+    )
+    edges = pd.DataFrame({"ticker_a": ["A"], "ticker_b": ["B"], "mult": [1]})
+    p = volatility.vol_pairs(ev, edges, vlook)
+    assert p["x_v5"].iloc[0] == pytest.approx(2.0)  # mean 3 vs baseline 1
+    assert p["x_v20"].iloc[0] == pytest.approx(0.5)  # (5*3 + 15*1)/20 - 1

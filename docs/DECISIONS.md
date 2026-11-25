@@ -279,3 +279,7 @@ second, separately labelled test, not a re-analysis of the first).
 - **Secondary:** Nifty 200; days [1,20]; paired LLM-minus-baseline differences (SE
   clustered on event dates); by relation type. Treated as exploratory.
 - **Pass:** primary permutation p < 0.05. Reported as-is either way.
+- **Ran as registered** (`make volatility`, results in `results/prototype/vol_*.csv`,
+  `fig_p8_volatility.png`). No setting was changed after the first run. Units are
+  standardised |abnormal return|; the summary converts them to "% above the peer's
+  normal" using the peer's own baseline window.

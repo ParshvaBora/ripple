@@ -75,17 +75,10 @@ def prepare(cfg: dict, fcfg: dict, u: str, refresh: bool = False) -> dict:
     }
 
 
-def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
-    scfg = cfg["study"]
-    horizons = horizons_of(fcfg)
-    post = max(h2 for _, h2 in horizons.values())
-    gdir = Path(cfg["graph"]["dir"])
-    prep = prepare(cfg, fcfg, u, refresh)
-    have, mm, ev, lookup = prep["have"], prep["mm"], prep["ev"], prep["lookup"]
-    nodes = np.array(have)
-    node_set = set(have)
-
-    # ---- graphs (same nodes for all; same-firm pairs dropped everywhere) ----
+def build_graphs(cfg: dict, prep: dict, u: str) -> dict:
+    """The LLM graph and every baseline on the same nodes (same-firm pairs dropped)."""
+    scfg, gdir = cfg["study"], Path(cfg["graph"]["dir"])
+    mm, ev, node_set = prep["mm"], prep["ev"], set(prep["have"])
     llm_raw = pd.read_csv(gdir / f"llm_graph_{u}.csv")
     txt = pd.read_csv(gdir / f"company_text_{u}.csv").fillna({"description": ""})
     txt = txt[txt["description"] != ""].reset_index(drop=True)
@@ -98,7 +91,7 @@ def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
     n = len(llm)
     group_of = prep["group_of"]
     years = sorted(ev["date"].dt.year.unique())
-    G = {
+    return {
         "LLM": llm,
         "LLM-rejected": graphs.rejected_graph(llm_raw, node_set),
         "Industry": graphs.drop_pairs(graphs.industry_graph(group_of), bad),
@@ -107,6 +100,17 @@ def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
             graphs.comove_graph(mm["ar"], years, n, scfg["comove_min_obs"]), bad
         ),
     }
+
+
+def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
+    scfg = cfg["study"]
+    horizons = horizons_of(fcfg)
+    post = max(h2 for _, h2 in horizons.values())
+    prep = prepare(cfg, fcfg, u, refresh)
+    ev, lookup = prep["ev"], prep["lookup"]
+    nodes = np.array(prep["have"])
+    G = build_graphs(cfg, prep, u)
+    llm = G["LLM"]
     gstats = [
         {"universe": u, **graphs.stats(k, g, len(nodes)), "overlap_with_llm": stats.overlap(g, llm)}
         for k, g in G.items()
