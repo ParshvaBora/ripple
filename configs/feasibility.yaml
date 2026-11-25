@@ -1,0 +1,65 @@
+# Phase 1 feasibility study configuration.
+# The link graph used in Phase 1 is a PROXY graph (same-industry links),
+# NOT the LLM graph. Every output derived from it is labelled PROXY.
+
+seed: 42
+
+data:
+  start: "2015-01-01"
+  end: "2026-01-01"            # exclusive in yfinance, so data runs to 2025-12-31
+  cache_dir: data/raw          # downloaded prices (git-ignored)
+  results_dir: results/feasibility  # small study outputs read by the report (committed)
+
+primary_universe: sp500       # chosen after M3: the only universe passing all gates as pre-set
+
+universes:
+  nifty200:
+    constituents_url: "https://niftyindices.com/IndexConstituent/ind_nifty200list.csv"
+    ticker_suffix: ".NS"
+    market_index: "^NSEI"      # market-model benchmark; confirmed in the data check (M2)
+  sp500:
+    constituents_url: "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+    ticker_suffix: ""
+    market_index: "^GSPC"
+
+proxy_graph:
+  label: PROXY
+  link_rule: same_industry     # undirected; predicted sign = same sign as source shock
+  group_column: industry       # NSE "Industry" (coarse) / GICS Sub-Industry (S&P)
+
+market_model:
+  estimation_window: [-250, -30]   # trading days relative to event day 0
+  min_estimation_obs: 200
+
+events:
+  sigma_thresholds: [2.5, 3.0, 4.0]
+  primary_sigma: 3.0               # threshold used for the pass gates
+  min_gap_days: 20                 # same-source events closer than this are dropped
+  market_wide_day:
+    index_abs_sigma: 2.0           # drop day if |index return| exceeds this many sigma
+    max_share_shocked: 0.10        # ...or if this share of the universe shocks the same day
+    share_sigma: 2.0               # |SAR| level that counts as "shocked" for the share rule
+
+horizons:
+  short: [1, 5]
+  long: [1, 20]
+
+planted_effect:
+  effect_bps: [0, 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200]  # CAR[1,5] shift
+  n_sims: 200
+  alpha: 0.05
+  target_power: 0.80
+
+scaling:
+  event_counts: [50, 100, 200, 400, 800, 1600, all]
+  n_subsets: 10                    # random event subsets per size
+  sims_per_subset: 40
+
+null_tests:
+  n_permutations: 500
+
+gates:
+  G1: {min_tickers: 150, min_years: 5, max_missing: 0.05}
+  G2: {min_events: 300}
+  G3: {band: 0.95}
+  G4: {max_mde_pp: 6.0}
