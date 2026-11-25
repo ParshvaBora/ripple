@@ -186,3 +186,24 @@ thresholds must be made, and logged here, before the relevant results are seen.
 - **Known leak.** Masking removes firm names and tickers but not product names
   (e.g. "GeForce"), so the LLM can sometimes still identify a firm. This is the same
   limitation as the paper, and the post-cutoff split in P2 is the check for it.
+- **LLM provider switched to local Ollama** (user choice: no paid API). Model `qwen3:4b`
+  (Qwen3, 2025), the largest recent open model that runs comfortably on the 8 GB M2 used
+  here; thinking mode is off and output is constrained to the same JSON schema, at
+  temperature 0. A 4B model is weaker than a frontier model, so the 50-pair trial is
+  checked by hand before the full run. The Anthropic path stays in the code, unused.
+- **Ollama trial result (qwen3:4b, 50 S&P pairs, 4 min).** Not usable as-is. Reasons
+  often contradicted the label (e.g. AAPL–AVGO: reason says "supplier-customer", label
+  `competitor`); expected_sign was 0 for 49/50 and confidence `high` for 48/50. A second
+  trial with `reason` placed first in the schema was worse: the model copied the prompt's
+  instruction text into `reason` for 40/50 pairs. That change was reverted. Trial rows
+  are in `graph/labels_sp500.jsonl`; a different model or prompt gets a new version hash,
+  so they are ignored automatically.
+- **LLM: Claude Haiku 5.5 via the API, with a hard spend cap** (replaces Opus 5.5 and
+  the failed local qwen3:4b). Free options were checked (Nov 2026): Gemini's free tier
+  and Groq's allow too few requests or tokens per day for 4,903 pairs (weeks of runs),
+  and a Google AI Pro subscription does not include API quota. Haiku 5.5 is Anthropic's
+  low-cost classification model ($0.10 / $0.50 per MTok); thinking is disabled for this
+  single-label task. Worst-case cost from `estimate_usd` (≈3 chars/token, full
+  `max_tokens` of output billed): $1.18 (S&P) + $0.43 (Nifty) via Batch. `max_usd` in
+  the config is a per-run cap: the run refuses to start if the worst case is above it,
+  and sync runs stop once measured spend passes it.

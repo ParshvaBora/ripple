@@ -23,13 +23,15 @@ graph:
   # Stage 2 - LLM labelling. Label set from arXiv 2604.19476; firms anonymised as
   # "Firm A" / "Firm B" to limit recall of memorised ticker-specific knowledge.
   llm:
-    provider: anthropic            # anthropic | ollama
-    model: claude-opus-5-5
-    effort: low                    # classification task; thinking is always on for this model
-    max_tokens: 4096
+    provider: anthropic            # anthropic | ollama (qwen3:4b trial failed, see DECISIONS)
+    model: claude-haiku-5-5        # low-cost model meant for high-volume classification
+    effort: low
+    thinking: disabled             # plain classification; accepted on Haiku 5.5 at effort <= high
+    max_tokens: 1024
     use_batch: true                # Message Batches API: 50% price, results within 24h
-    # Price per 1M tokens (USD), from the claude-api reference cached 2026-11-03.
-    price_input: 4.0
-    price_output: 20.0
-    ollama_model: llama3.1:8b
+    # Price per 1M tokens (USD, prompts <= 100K tokens), claude-api reference 2026-11.
+    price_input: 0.10
+    price_output: 0.50
+    max_usd: 3.00                  # hard cap per run: refuses to start / stops if exceeded
+    ollama_model: qwen3:4b         # Qwen3 (2025); 4B fits 8 GB RAM; thinking off
     ollama_url: http://localhost:11434

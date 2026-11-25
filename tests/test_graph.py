@@ -92,6 +92,8 @@ def test_cache_skips_done_pairs_and_ignores_old_prompt_versions(tmp_path, monkey
             "use_batch": False,
             "price_input": 1.0,
             "price_output": 1.0,
+            "max_tokens": 10,
+            "max_usd": 1.0,
         },
     }
     v = labeller.prompt_version("m")
@@ -170,3 +172,10 @@ def test_share_classes_of_the_same_firm_are_excluded():
     emb = np.array([[1, 0], [1, 0], [0.8, 0.6]], float)
     c = shortlist.candidate_pairs(firms, emb, k_emb=2, k_sector=2)
     assert ("GOOG", "GOOGL") not in set(zip(c["ticker_a"], c["ticker_b"], strict=True))
+
+
+def test_budget_cap_refuses_before_any_call():
+    llm = {"price_input": 1.0, "price_output": 1.0, "max_tokens": 1000, "max_usd": 0.01}
+    with pytest.raises(RuntimeError, match="exceeds max_usd"):
+        labeller.check_budget(["x" * 3000] * 20, llm, batch=True)
+    assert labeller.check_budget(["x"], {**llm, "max_usd": 1.0}, batch=True) < 1.0

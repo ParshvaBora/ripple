@@ -103,7 +103,9 @@ def pair_id(a: str, b: str) -> str:
 
 # ---------- providers ----------
 def _anthropic_params(llm: dict, prompt: str) -> dict:
+    extra = {"thinking": {"type": llm["thinking"]}} if llm.get("thinking") else {}
     return {
+        **extra,
         "model": llm["model"],
         "max_tokens": llm["max_tokens"],
         "system": SYSTEM,
@@ -133,7 +135,29 @@ def label_anthropic_sync(prompts: list[str], llm: dict) -> list[dict]:
     out = []
     for p in prompts:
         out.append(_from_message(client.messages.create(**_anthropic_params(llm, p))))
+        if cost_usd(out, llm, batch=False) > llm["max_usd"]:
+            print(f"  STOPPED: spend passed max_usd=${llm['max_usd']:.2f} after {len(out)} pairs")
+            break
     return out
+
+
+def estimate_usd(prompts: list[str], llm: dict, batch: bool) -> float:
+    """Upper-bound cost guess before any call: ~3 chars/token (conservative for English),
+    plus max_tokens of output per request (the most a request can bill)."""
+    tin = sum(len(SYSTEM) + len(p) for p in prompts) / 3
+    tout = len(prompts) * llm["max_tokens"]
+    c = (tin * llm["price_input"] + tout * llm["price_output"]) / 1e6
+    return c * (0.5 if batch else 1.0)
+
+
+def check_budget(prompts: list[str], llm: dict, batch: bool) -> float:
+    est = estimate_usd(prompts, llm, batch)
+    if est > llm["max_usd"]:
+        raise RuntimeError(
+            f"estimated worst-case cost ${est:.2f} exceeds max_usd=${llm['max_usd']:.2f}; "
+            "raise max_usd in configs/prototype.yaml or use --limit"
+        )
+    return est
 
 
 def label_anthropic_batch(prompts: list[str], llm: dict, state: Path, poll_s: int = 60):
@@ -181,6 +205,7 @@ def label_ollama(prompts: list[str], llm: dict) -> list[dict]:
                 "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": p}],
                 "format": SCHEMA,
                 "stream": False,
+                "think": False,  # Qwen3: no reasoning trace; answer is the JSON only
                 "options": {"temperature": 0},
             },
             timeout=300,
@@ -209,12 +234,16 @@ def label_pairs(pairs, texts, gcfg, cache_path: Path, limit=None, sync=False) ->
     cache = load_cache(cache_path, version)
     ids = [pair_id(a, b) for a, b in pairs[["ticker_a", "ticker_b"]].itertuples(index=False)]
     todo = [i for i, pid in enumerate(ids) if pid not in cache or cache[pid]["status"] != "ok"]
+    n_done = len(ids) - len(todo)
     if limit is not None:
         todo = todo[:limit]
-    print(f"  {len(ids) - len(todo)} cached, {len(todo)} to label with {llm['provider']}:{model}")
+    print(f"  {n_done} cached, {len(todo)} to label with {llm['provider']}:{model}")
     if todo:
         prompts = build_prompts(pairs.iloc[todo], texts, gcfg["max_description_chars"])
         batch = llm["provider"] == "anthropic" and llm["use_batch"] and not sync
+        if llm["provider"] == "anthropic":
+            est = check_budget(prompts, llm, batch)
+            print(f"  worst-case cost ${est:.2f} (cap ${llm['max_usd']:.2f})")
         if llm["provider"] == "ollama":
             res = label_ollama(prompts, llm)
         elif batch:
