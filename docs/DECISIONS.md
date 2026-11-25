@@ -237,3 +237,25 @@ thresholds must be made, and logged here, before the relevant results are seen.
   baselines x 2 statistics = 32 comparisons, so single |z| near 2 are not claims.
 - **Post-cutoff split** (events from 2026-07-01, after the LLM's training data) is a
   small sample (a few hundred S&P events), reported as a robustness check only.
+
+## P3 - learned model
+
+- **Rows** = every (source event, shortlist pair) in both directions, including pairs
+  the LLM rejected, so the models can learn whether the LLM's label matters.
+  **Target** = the peer's CAR[1,5] has the same sign as the shock (base rate ~0.50).
+- **Features**, all known at the close of the shock day: LLM link / relation /
+  confidence / sign, which side of a supply-chain link the shocked firm is on,
+  description cosine, same sector / industry, previous-year abnormal-return
+  correlation of the pair, |SAR| and direction of the shock, and the peer's own
+  abnormal return on the shock day.
+- **Walk-forward by calendar year**: train on 2017..Y-1, test on Y, for 2019-2026.
+  LightGBM settings are fixed and conservative (300 trees, 15 leaves, 200 rows per
+  leaf); nothing is tuned on test years. Logistic regression uses standardised
+  features and C = 1.
+- **Rule baseline** = P2 rule A as a score (+1 linked, -1 LLM-negative, 0 rejected).
+- **Evaluation**: pooled out-of-sample AUC with a 95% bootstrap CI over event days;
+  log loss vs the training-period base rate; and the P2 hit-rate statistic when
+  following each model's direction call (all rows, and the 10% most confident per
+  test year). The rule has no "most confident 10%" (all linked pairs score the same).
+- `scikit-learn==1.9.1` (already installed through sentence-transformers) and
+  `lightgbm==4.7.0` added and pinned. No GNN (optional stretch goal in the brief).

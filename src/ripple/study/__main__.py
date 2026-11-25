@@ -40,13 +40,16 @@ def same_firm_pairs(emb: np.ndarray, tickers: np.ndarray, thr: float = 0.999) ->
     return {(min(a, b), max(a, b)) for a, b in zip(tickers[i], tickers[j], strict=True)}
 
 
-def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
+def horizons_of(fcfg: dict) -> dict:
+    return {f"h{h2}": [h1, h2] for h1, h2 in fcfg["horizons"].values()}
+
+
+def prepare(cfg: dict, fcfg: dict, u: str, refresh: bool = False) -> dict:
+    """Prices, market model, clean source events (from test_start) and CAR lookup.
+    Shared by the P2 study and the P3 model so both use exactly the same events."""
     scfg, ucfg = cfg["study"], fcfg["universes"][u]
     ecfg, mcfg = fcfg["events"], fcfg["market_model"]
-    horizons = {f"h{h2}": [h1, h2] for h1, h2 in fcfg["horizons"].values()}
-    post = max(h2 for _, h2 in horizons.values())
-    gdir = Path(cfg["graph"]["dir"])
-
+    post = max(h2 for _, h2 in horizons_of(fcfg).values())
     firms = text.universe_tickers(cfg, u)
     close = load_prices(scfg, u, firms["ticker"].tolist(), ucfg["market_index"], refresh)
     have = [t for t in firms["ticker"] if t in close and close[t].notna().sum() > 0]
@@ -61,10 +64,26 @@ def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
         mm["sar"], mday, ecfg["primary_sigma"], ecfg["min_gap_days"], PRE_DAYS, post
     )
     ev = ev[ev["date"] >= scfg["test_start"]].reset_index(drop=True)
-    lookup = power.CarLookup(mm["ar"])
+    print(f"[{u}] {len(have)} firms, {len(ev)} source events from {scfg['test_start']}")
+    return {
+        "firms": firms,
+        "have": have,
+        "mm": mm,
+        "ev": ev,
+        "lookup": power.CarLookup(mm["ar"]),
+        "group_of": firms.set_index("ticker").loc[have, "industry"],
+    }
+
+
+def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
+    scfg = cfg["study"]
+    horizons = horizons_of(fcfg)
+    post = max(h2 for _, h2 in horizons.values())
+    gdir = Path(cfg["graph"]["dir"])
+    prep = prepare(cfg, fcfg, u, refresh)
+    have, mm, ev, lookup = prep["have"], prep["mm"], prep["ev"], prep["lookup"]
     nodes = np.array(have)
     node_set = set(have)
-    print(f"[{u}] {len(nodes)} firms, {len(ev)} source events from {scfg['test_start']}")
 
     # ---- graphs (same nodes for all; same-firm pairs dropped everywhere) ----
     llm_raw = pd.read_csv(gdir / f"llm_graph_{u}.csv")
@@ -77,7 +96,7 @@ def run_universe(cfg: dict, fcfg: dict, u: str, refresh: bool, rng) -> dict:
 
     llm = graphs.llm_graph(llm_raw, node_set)
     n = len(llm)
-    group_of = firms.set_index("ticker").loc[have, "industry"]
+    group_of = prep["group_of"]
     years = sorted(ev["date"].dt.year.unique())
     G = {
         "LLM": llm,

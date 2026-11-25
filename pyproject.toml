@@ -17,6 +17,8 @@ dependencies = [
     "yfinance==1.8.0",
     "anthropic==2.14.0",
     "sentence-transformers==6.3.0",
+    "lightgbm==4.7.0",
+    "scikit-learn==1.9.1",
 ]
 
 [dependency-groups]
