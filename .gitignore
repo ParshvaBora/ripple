@@ -12,3 +12,5 @@ reports/*.html
 reports/*.pdf
 _site/
 .quarto/
+graph/embeddings_*.npy
+graph/*.batch.json

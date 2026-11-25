@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph app
+.PHONY: setup lint test feasibility report graph graph-trial app
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -19,5 +19,20 @@ feasibility:
 report:
 	uv run quarto render reports/feasibility.qmd
 
-graph app:
-	@echo "LOCKED: '$@' belongs to Phase 2 (docs/PROTOTYPE_SPEC.md)."; exit 1
+# Loads ANTHROPIC_API_KEY from .env when present (never committed).
+ENV := $(if $(wildcard .env),--env-file .env,)
+GRAPH := uv run $(ENV) python -m ripple.graph
+
+# Full LLM graph build: descriptions -> candidates -> labels (Batch API) -> freeze + lock.
+graph:
+	$(GRAPH) text
+	$(GRAPH) shortlist
+	$(GRAPH) label
+	$(GRAPH) freeze
+
+# Cost/quality check before the full run: 50 pairs via direct calls.
+graph-trial:
+	$(GRAPH) label --universe sp500 --limit 50 --sync
+
+app:
+	@echo "Not built yet: the Streamlit app is Phase 2 milestone P4."; exit 1

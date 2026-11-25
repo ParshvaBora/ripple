@@ -1,0 +1,35 @@
+# Phase 2 prototype configuration. Phase 1 settings (statistic, thresholds, horizons)
+# are fixed in docs/DECISIONS.md; this file adds the LLM graph and the real study.
+
+seed: 42
+primary_universe: sp500
+
+# Universe = tickers that passed G1 in Phase 1 (committed Phase 1 outputs).
+universe_source:
+  coverage: results/feasibility/coverage_{universe}.csv
+  constituents: results/feasibility/constituents_{universe}.csv
+universes: [sp500, nifty200]
+
+graph:
+  dir: graph                        # committed: texts, candidates, labels, frozen graph, lock
+  max_description_chars: 2500       # descriptions are truncated to this length for the LLM
+
+  # Stage 1 - candidate pairs (after arXiv 2604.19476: cosine top-K, symmetrised),
+  # plus a same-sector shortlist as the spec asks (~15 candidates per firm).
+  embedding_model: sentence-transformers/all-mpnet-base-v2   # 768-d, as in the paper
+  top_k_embedding: 10
+  top_k_sector: 5
+
+  # Stage 2 - LLM labelling. Label set from arXiv 2604.19476; firms anonymised as
+  # "Firm A" / "Firm B" to limit recall of memorised ticker-specific knowledge.
+  llm:
+    provider: anthropic            # anthropic | ollama
+    model: claude-opus-5-5
+    effort: low                    # classification task; thinking is always on for this model
+    max_tokens: 4096
+    use_batch: true                # Message Batches API: 50% price, results within 24h
+    # Price per 1M tokens (USD), from the claude-api reference cached 2026-11-03.
+    price_input: 4.0
+    price_output: 20.0
+    ollama_model: llama3.1:8b
+    ollama_url: http://localhost:11434

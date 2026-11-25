@@ -145,3 +145,44 @@ thresholds must be made, and logged here, before the relevant results are seen.
   primary universe (S&P 500). Fixed for Phase 2: the sign-balanced hit rate, 3σ events,
   CAR[1,5] as the primary horizon (CAR[1,20] secondary), date-clustered SEs, S&P 500
   primary and Nifty 200 secondary.
+
+## 2026-11-25: P1 LLM graph builder design
+
+- **Literature basis (2025+, per project guidance).** The two-stage design follows Huang,
+  Fan, Hu & Ye (2026), *Cross-Stock Predictability via LLM-Augmented Semantic Networks*,
+  arXiv 2604.19476:
+  - candidate edges by cosine top-K on text embeddings, symmetrised;
+  - an LLM classifies each pair into {competitor, supply_chain, complementary,
+    substitute, peer, unrelated};
+  - firm names are anonymised as Firm A / Firm B to limit recall of memorised,
+    ticker-specific knowledge.
+  Related 2025+ work: Zhou et al. (FinNLP 2025), zero-shot LLM extraction of stock
+  relationship graphs; InterCorpRel-LLM (arXiv 2510.09735); LLM firm-network
+  reconstruction (arXiv 2605.15842); point-in-time LLM economic graphs
+  (arXiv 2607.15640).
+- **Differences from the paper.**
+  - Text: yfinance business summaries (free and available for both markets) instead
+    of 10-K sections.
+  - Candidates: top-10 by embedding plus top-5 in the same sector (the spec asks for
+    about 15 per firm), rather than top-5 alone.
+  - Extra output fields required by our spec: direction, expected sign, confidence and
+    a one-line reason. The paper gives no label definitions, so ours are written in
+    `labeller.py`.
+- **Embedding model.** `sentence-transformers/all-mpnet-base-v2` (768-d, matching the
+  paper's dimension). Embeddings aren't committed; they are reproducible from the
+  committed texts.
+- **Same-firm pairs.** Pairs with near-identical descriptions (cosine ≥ 0.999: GOOG/GOOGL,
+  NWS/NWSA, FOX/FOXA) are excluded, because share classes of one firm co-move by
+  construction. Phase 2 baselines will drop the same pairs. (The Phase 1 PROXY graph
+  included them; Phase 1 is frozen and is not changed.)
+- **LLM.** Claude Opus 5.5, effort `low`, through the Message Batches API (50% price).
+  Structured JSON output is enforced by a JSON schema. Sampling parameters
+  (`temperature`) are not accepted by this model, so labels are not guaranteed to be
+  deterministic. Caching by pair and prompt-version hash makes the frozen labels the
+  single source of truth. Server-side refusal fallbacks can't be used in batches, so
+  refusals are recorded as `refused` and counted.
+- **Coverage.** 659 of 660 firms have a description (FISV has none and gets no links).
+  Candidate pairs: 3,580 for S&P 500 and 1,323 for Nifty 200.
+- **Known leak.** Masking removes firm names and tickers but not product names
+  (e.g. "GeForce"), so the LLM can sometimes still identify a firm. This is the same
+  limitation as the paper, and the post-cutoff split in P2 is the check for it.
