@@ -283,3 +283,29 @@ second, separately labelled test, not a re-analysis of the first).
   `fig_p8_volatility.png`). No setting was changed after the first run. Units are
   standardised |abnormal return|; the summary converts them to "% above the peer's
   normal" using the peer's own baseline window.
+
+## P4 - Exposure Monitor with a learning loop (user chose approach A)
+
+- **Product claim:** a risk map, not a signal. It shows which firms are linked to a new
+  shock, why (LLM reason), and how much *extra movement* (either direction) that link
+  has brought after past shocks - the only effect that passed a test.
+- **Per-link evidence** = empirical-Bayes shrinkage of each directed link's excess
+  volatility toward its relation-type average (normal-normal, method of moments).
+  Links with little history lean on the relation average; more shocks -> more weight on
+  their own record. Checked walk-forward by year (`results/prototype/p4_evidence_eval.csv`).
+- **Alerts** = one per (shock, linked firm), logged in `app_data/alerts_{u}.csv` and
+  scored 5 trading days later with the pre-registered measure. Each alert gets a
+  deterministic random **control** (a firm with no LLM link to the shocked firm) scored
+  on the same days, so the scorecard compares like with like.
+- **Simulated alerts** from 2026-07-01 (after the LLM's training cutoff) use evidence
+  fitted only on earlier events, and are labelled `simulated` everywhere. Live alerts
+  start with the first daily scan (2026-11-26). Gap: shocks between the end of the
+  backfill (events need 20 later days in the study data) and the first scan's 5-day
+  catch-up window are in neither log.
+- **Live scan** recomputes the market model on the last 800 calendar days of prices
+  (same estimation window and shock rules as the study). The GitHub Action runs on
+  weekdays at 22:30 UTC on the default branch and commits `app_data/`.
+- **App reads only committed files** (graph/, app_data/, results/prototype/), so it
+  runs anywhere the repo is cloned. `ar.parquet` (float32 abnormal returns, ~10 MB for
+  both markets) powers the event replay. Dependencies: `streamlit==1.67.0`,
+  `pyvis==0.3.2`.

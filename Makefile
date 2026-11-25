@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial study volatility model app
+.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan app
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -46,5 +46,14 @@ volatility:
 model:
 	uv run python -m ripple.model --config configs/prototype.yaml
 
+# P4 Exposure Monitor. app-data rebuilds evidence + simulated alerts from history;
+# scan is the daily job (also run by .github/workflows/monitor.yml).
+app-data:
+	uv run python -m ripple.monitor build
+	uv run python -m ripple.monitor backfill
+
+scan:
+	uv run python -m ripple.monitor scan
+
 app:
-	@echo "Not built yet: the Streamlit app is Phase 2 milestone P4."; exit 1
+	uv run streamlit run app/ripple_app.py

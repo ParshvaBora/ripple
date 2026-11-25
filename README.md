@@ -11,7 +11,12 @@ never buy or sell advice.
 | Phase | What | State |
 |---|---|---|
 | 1 | Feasibility study, run on a **PROXY** (same-industry) graph | done: all gates pass ([report](reports/feasibility.qmd)) |
-| 2 | Prototype: LLM graph, real study, learned model, app | locked |
+| 2 | P1 LLM graph (Claude Haiku 5.5, frozen + hashed) | done |
+| 2 | P2 event study vs baseline graphs: direction | done: no reliable direction effect |
+| 2 | Volatility spillover test (pre-registered) | done: passes in both markets |
+| 2 | P3 learned model (walk-forward) | done: no better than chance |
+| 2 | P4 Exposure Monitor app with a learning loop | done |
+| 2 | P5 results section in the report | next |
 
 Specs: [`docs/PROJECT_BRIEF.md`](docs/PROJECT_BRIEF.md),
 [`docs/FEASIBILITY_SPEC.md`](docs/FEASIBILITY_SPEC.md),
@@ -29,9 +34,17 @@ make test         # run the offline test suite
 make lint         # ruff check + format check
 make feasibility  # run the Phase 1 studies (downloads price data)
 make report       # render reports/feasibility.qmd
+make graph        # P1: build the LLM graph (needs ANTHROPIC_API_KEY; already committed)
+make study        # P2: direction study vs baseline graphs
+make volatility   # pre-registered volatility spillover test
+make model        # P3: walk-forward learned model
+make app-data     # P4: per-link evidence + simulated alerts from history
+make scan         # P4: daily scan (also runs as a GitHub Action on main)
+make app          # P4: open the Exposure Monitor (Streamlit)
 ```
 
-All settings live in [`configs/feasibility.yaml`](configs/feasibility.yaml). Copy
+Settings live in [`configs/feasibility.yaml`](configs/feasibility.yaml) (Phase 1) and
+[`configs/prototype.yaml`](configs/prototype.yaml) (Phase 2). Copy
 `.env.example` to `.env` for any local settings; never commit `.env`.
 
 ## Layout
@@ -40,8 +53,16 @@ All settings live in [`configs/feasibility.yaml`](configs/feasibility.yaml). Cop
 configs/                 study configuration
 docs/                    brief, specs, decision log
 src/ripple/feasibility/  Phase 1 code
+src/ripple/graph/        P1 LLM graph builder (text, shortlist, labeller, freeze)
+src/ripple/study/        P2 study + volatility test
+src/ripple/model/        P3 learned model
+src/ripple/monitor/      P4 evidence, alerts, daily scan, app data
+app/                     Streamlit app
+graph/                   frozen LLM graph + GRAPH.lock (committed)
+app_data/                app inputs + alert log (updated by the daily scan)
+results/                 study tables and figures (committed)
 tests/                   offline tests (small fixtures, no network)
-reports/                 Quarto report (added in Phase 1, M4)
+reports/                 Quarto report
 ```
 
 ## Known limitations
