@@ -207,3 +207,33 @@ thresholds must be made, and logged here, before the relevant results are seen.
   `max_tokens` of output billed): $1.18 (S&P) + $0.43 (Nifty) via Batch. `max_usd` in
   the config is a per-run cap: the run refuses to start if the worst case is above it,
   and sync runs stop once measured spend passes it.
+
+## P2 - real event study
+
+- **Sign rule A** (user choice): every LLM link predicts "moves the same way" except the
+  links the LLM marked -1. Baselines predict +1 for every link. The LLM's own sign calls
+  are tested separately (links where it gave +1/-1 vs "unclear").
+- **Same events, same rules as Phase 1.** Market model, 3σ threshold, market-wide-day
+  filter, 20-day gap and horizons are read from `configs/feasibility.yaml` unchanged.
+  Only the price window is extended (to 2026-11-25, separate cache `data/raw_prototype`),
+  over the Phase 1 G1 tickers.
+- **Test sample starts 2017-01-01**, the first year with a full prior-year co-movement
+  graph, so every graph is tested on the same events.
+- **Baselines.** Industry = the Phase 1 PROXY graph as it is (not size-matched; it is
+  the reference). Embedding = the top-N most similar descriptions overall, where
+  N = number of LLM links (matched in total, not per firm). Co-movement = for each year,
+  the top-N pairs by abnormal-return correlation in the previous year only (no
+  look-ahead). LLM-rejected = shortlist pairs the LLM labelled `unrelated`: it isolates
+  what the labelling step adds over the shortlist. Same-firm share-class pairs are
+  dropped from every graph.
+- **Random placebo** = 200 copies of the LLM graph with firm names shuffled (keeps the
+  number of links per firm and the network shape). Reported as a 95% band and a
+  one-sided permutation p-value.
+- **LLM vs baseline** = paired difference on the same events, SE clustered on the union
+  of event dates (both graphs share dates, so their errors are correlated).
+- **Primary result** = S&P 500, CAR[1,5], sign-balanced hit rate (as pre-set in Phase 1).
+  CAR[1,20], Nifty 200, the pre/post-cutoff split and the breakdowns by relation,
+  confidence and LLM sign are secondary/exploratory: 2 universes x 2 horizons x 4
+  baselines x 2 statistics = 32 comparisons, so single |z| near 2 are not claims.
+- **Post-cutoff split** (events from 2026-07-01, after the LLM's training data) is a
+  small sample (a few hundred S&P events), reported as a robustness check only.

@@ -1,0 +1,11 @@
+universe,graph,n_edges,mean_degree,share_negative,overlap_with_llm
+sp500,LLM,2182,9.0,0.0115,1.0
+sp500,LLM-rejected,1398,5.76,0.0,0.0
+sp500,Industry,1382,5.7,0.0,0.4681620839363242
+sp500,Embedding,2182,9.0,0.0,0.6054078826764436
+sp500,Co-movement,2179,8.99,0.0,0.15793791877478464
+nifty200,LLM,765,8.74,0.0078,1.0
+nifty200,LLM-rejected,558,6.38,0.0,0.0
+nifty200,Industry,1429,16.33,0.0,0.38768369489153254
+nifty200,Embedding,765,8.74,0.0,0.6143790849673203
+nifty200,Co-movement,765,8.74,0.0,0.14559952746603663

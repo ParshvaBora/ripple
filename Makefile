@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial app
+.PHONY: setup lint test feasibility report graph graph-trial study app
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -33,6 +33,10 @@ graph:
 # Cost/quality check before the full run: 50 pairs via direct calls.
 graph-trial:
 	$(GRAPH) label --universe sp500 --limit 50 --sync
+
+# P2 real event study on the frozen graph (refuses to run if graph/ no longer matches the lock).
+study:
+	uv run python -m ripple.study --config configs/prototype.yaml
 
 app:
 	@echo "Not built yet: the Streamlit app is Phase 2 milestone P4."; exit 1

@@ -35,3 +35,16 @@ graph:
     max_usd: 3.00                  # hard cap per run: refuses to start / stops if exceeded
     ollama_model: qwen3:4b         # Qwen3 (2025); 4B fits 8 GB RAM; thinking off
     ollama_url: http://localhost:11434
+
+# P2 - real event study. Event rules, market model and horizons are reused unchanged
+# from the Phase 1 config; only the data window is extended (Phase 1 files untouched).
+study:
+  feasibility_config: configs/feasibility.yaml
+  start: "2015-01-01"
+  end: "2026-11-26"                # exclusive in yfinance: data runs to 2026-11-25
+  cache_dir: data/raw_prototype    # git-ignored, separate from the Phase 1 cache
+  results_dir: results/prototype   # committed outputs read by the report
+  test_start: "2017-01-01"         # first year with a prior-year co-movement graph
+  post_cutoff_start: "2026-07-01"  # LLM (Haiku 5.5) training data ends June 2026
+  comove_min_obs: 150              # min overlapping days for a prior-year AR correlation
+  n_random: 200                    # node-shuffled copies of the LLM graph (placebo)
