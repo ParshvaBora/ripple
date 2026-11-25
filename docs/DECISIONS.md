@@ -259,3 +259,23 @@ thresholds must be made, and logged here, before the relevant results are seen.
   test year). The rule has no "most confident 10%" (all linked pairs score the same).
 - `scikit-learn==1.9.1` (already installed through sentence-transformers) and
   `lightgbm==4.7.0` added and pinned. No GNN (optional stretch goal in the brief).
+
+## Volatility spillover test - pre-registered (written and committed before any run)
+
+New hypothesis, added after P2/P3 found no reliable *direction* effect (so it is a
+second, separately labelled test, not a re-analysis of the first).
+
+- **H1:** after a source shock, firms linked in the LLM graph move *more than usual*
+  (either way) over days 1-5, beyond what random links show.
+- **Measure per (event, linked peer):** excess abnormal volatility
+  `x = mean |SAR| over days [1,5]  -  mean |SAR| over days [-60,-11]`, where SAR is the
+  peer's market-model standardised abnormal return (parameters estimated before each
+  day, no look-ahead). Pairs with any missing day are dropped.
+- **Same events and graphs as P2** (3σ shocks from 2017-01-01, market-wide days
+  excluded; LLM, Industry, Embedding, Co-movement, LLM-rejected).
+- **Primary test:** S&P 500, days [1,5], LLM graph mean x vs 200 node-shuffled copies of
+  the LLM graph (one-sided permutation p-value; a random peer on the same days absorbs
+  market-wide volatility). Date-clustered SE reported alongside.
+- **Secondary:** Nifty 200; days [1,20]; paired LLM-minus-baseline differences (SE
+  clustered on event dates); by relation type. Treated as exploratory.
+- **Pass:** primary permutation p < 0.05. Reported as-is either way.
