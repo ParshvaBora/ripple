@@ -1,0 +1,418 @@
+---
+title: "Ripple: Phase 1 Feasibility Study"
+subtitle: "Can we detect the spread of large stock moves to linked firms at our sample size? (PROXY graph)"
+author: "Ripple project team"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+    embed-resources: true
+  typst:
+    toc: true
+    number-sections: true
+    papersize: a4
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown
+
+from ripple.feasibility import plots
+from ripple.feasibility.config import load_config
+
+ROOT = Path("..")
+cfg = load_config(ROOT / "configs" / "feasibility.yaml")
+R = ROOT / cfg["data"]["results_dir"]
+
+
+def t(name):
+    return pd.read_csv(R / f"{name}.csv")
+
+
+def human(v):
+    for div, suf in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(v) >= div:
+            return f"{v / div:,.1f}{suf}"
+    return f"{v:,.0f}"
+
+
+def md(df, digits=3, cols=None):
+    """DataFrame -> pipe-table Markdown (no extra dependency). `cols` renames columns."""
+    if cols:
+        df = df[list(cols)].rename(columns=cols)
+
+    def fmt(v):
+        if isinstance(v, (bool,)) or str(v) in ("True", "False"):
+            return "yes" if str(v) == "True" else "no"
+        if isinstance(v, float):
+            if pd.isna(v):
+                return "–"
+            if v.is_integer() and abs(v) >= 1:
+                return f"{int(v):,}"
+            return human(v) if abs(v) >= 1e5 else f"{v:,.{digits}f}"
+        if isinstance(v, int):
+            return f"{v:,}"
+        return str(v)
+
+    head = "| " + " | ".join(map(str, df.columns)) + " |"
+    sep = "|" + "|".join("---" for _ in df.columns) + "|"
+    rows = ["| " + " | ".join(fmt(v) for v in r) + " |" for r in df.itertuples(index=False)]
+    return Markdown("\n".join([head, sep, *rows]))
+
+
+cov_sum, graph, counts = t("coverage_summary"), t("graph_stats"), t("event_counts")
+et, pw, mde, scaling = t("event_time"), t("planted_power"), t("mde"), t("scaling")
+null, nsum, gates = t("null_tests"), t("null_summary"), t("gates")
+covs = {u: t(f"coverage_{u}") for u in cfg["universes"]}
+
+P = cfg["primary_universe"]
+K = cfg["events"]["primary_sigma"]
+SHORT = f"h{cfg['horizons']['short'][1]}"
+G = cfg["gates"]
+mw = cfg["events"]["market_wide_day"]
+pe = cfg["planted_effect"]
+w0, w1 = cfg["market_model"]["estimation_window"]
+h1, h2 = cfg["horizons"]["short"]
+l1, l2 = cfg["horizons"]["long"]
+
+cs = cov_sum.set_index("universe")
+ev_k = counts[counts["sigma"] == K].set_index("universe")
+gs = graph.set_index("universe")
+main_mde = mde[(mde["sigma"] == K) & (mde["horizon"] == SHORT)]
+mde_hit = main_mde[main_mde["test"] == "hit"].set_index("universe")
+mde_car = main_mde[main_mde["test"] == "car"].set_index("universe")
+ns = nsum.set_index(["universe", "null"])
+all_pass = {u: bool((g["result"] == "PASS").all()) for u, g in gates.groupby("universe")}
+n_perm = cfg["null_tests"]["n_permutations"]
+
+
+def f(x, d=2):
+    return f"{x:,.{d}f}"
+```
+
+::: {.callout-note}
+**This is not investment advice.** Ripple is a research project that maps exposure to
+shocks. Every result in this report uses a **PROXY** graph (firms linked if they share
+an industry label), not the LLM-built graph planned for Phase 2. All numbers, tables
+and figures are generated from code (`make feasibility`, then `make report`).
+:::
+
+# Abstract {.unnumbered}
+
+Ripple asks whether a large abnormal move in one stock is followed by moves of the
+predicted sign in linked firms. Before building the LLM link graph, this study checks
+whether that question can be *tested* with free daily price data. We look at two
+universes, the Nifty 200 and the S&P 500, with a same-industry PROXY graph. We find
+`{python} f"{ev_k.loc[P, 'clean_with_peers']:,}"` clean
+`{python} f"{K:g}"`σ source shocks in the primary universe (`{python} P`). Planted-effect
+simulations give a minimum detectable effect (MDE) of
+`{python} f(mde_hit.loc[P, 'mde_pp'])` percentage points of hit rate, or
+`{python} f(mde_hit.loc[P, 'mde_bps'], 1)` bps of CAR[`{python} h1`,`{python} h2`], at 80%
+power. Placebo tests with shuffled links and random dates centre on 0.5. In the
+primary universe, all four pre-set gates
+`{python} "pass" if all_pass[P] else "do not all pass"`. This study does **not** test
+whether the effect exists. That is Phase 2.
+
+# Introduction
+
+Shocks to one firm can reach its customers, suppliers and competitors. If investors
+absorb that information slowly, the linked firms' returns should keep moving in a
+predictable direction for some days after the shock. Ripple's Phase 2 will test this
+with a company-linkage graph labelled by an LLM. The graph is built once, from company
+text only, and frozen before any returns are examined.
+
+A null result is only informative if the test had enough power. Phase 1 therefore asks
+three questions:
+
+1. Do we have enough usable data and source events?
+2. Is the pipeline unbiased? Placebo graphs and random dates should give a hit rate of
+   about 0.5.
+3. How small an effect could we detect, and would more data help?
+
+Each question is tied to a pass gate (G1–G4) that was fixed before results were seen.
+
+# Related work
+
+- **Event-study method.** We use the market-model approach of MacKinlay (1997) for
+  abnormal returns, and the simulation method of Brown & Warner (1980, 1985), who
+  planted known abnormal returns into real data to measure power.
+- **Economic links and predictable returns.** Cohen & Frazzini (2008) find that returns
+  spread slowly along customer–supplier links. Their link data was hand-collected.
+- **Text-based networks.** Hoberg & Phillips (2016) build industry networks from 10-K
+  text. Ripple instead uses an LLM to label typed, directed relations, and adds
+  Indian-market coverage, where public supply-chain data is thin.
+
+Whether Ripple's graph does *better* than these baselines is a Phase 2 question. This
+report makes no such claim.
+
+# Data
+
+Constituent lists are today's members, from the NSE Nifty 200 CSV and the S&P 500
+table on Wikipedia. Daily split- and dividend-adjusted prices and volumes come from
+yfinance, from `{python} cfg['data']['start']` up to `{python} cfg['data']['end']`
+(exclusive). The market benchmarks are `{python} cfg['universes']['nifty200']['market_index']`
+and `{python} cfg['universes']['sp500']['market_index']`. A ticker is usable (gate G1)
+if it has at least `{python} G['G1']['min_years']` years of history and less than
+`{python} f"{100 * G['G1']['max_missing']:g}"`% missing days. A day counts as missing if
+it is a trading day for the index where the stock has no price or zero volume.
+
+```{python}
+#| label: fig-coverage
+#| fig-cap: "Study 1: data coverage per universe. History length, share of missing days, and median daily traded value (local currency). Dashed lines mark the G1 thresholds."
+plots.fig_coverage(covs, cov_sum, G["G1"]);
+```
+
+```{python}
+#| label: tbl-coverage
+#| tbl-cap: "Data coverage summary (Study 1)."
+md(cov_sum, 2, {"universe": "Universe", "n_constituents": "Constituents",
+               "n_resolved": "Resolved", "median_years": "Median years",
+               "median_missing_pct": "Median % missing", "median_traded_value": "Median traded value",
+               "currency": "Currency", "n_passing_g1": "Pass G1"})
+```
+
+Zero volume matters in practice. For a few S&P tickers (for example SW, FERG and AMCR),
+yfinance stitches in a predecessor's price history with zero volume, and G1 excludes
+them.
+
+# Method
+
+**Abnormal returns.** For each stock and day *t*, we regress the stock's daily return
+on the index return over trading days [*t*`{python} w0`, *t*`{python} w1`], requiring at
+least `{python} cfg['market_model']['min_estimation_obs']` observations. The abnormal
+return (AR) is the actual return minus the market-model prediction. The standardised
+abnormal return (SAR) is AR divided by the residual standard deviation. Only data from
+before each day is used.
+
+**Source events.** A source shock is a day with |SAR| ≥ *k*, for
+*k* ∈ {`{python} ", ".join(f"{s:g}" for s in cfg['events']['sigma_thresholds'])`}σ.
+The gates use `{python} f"{K:g}"`σ. We drop market-wide days, defined as |index return|
+> `{python} mw['index_abs_sigma']`σ or more than
+`{python} f"{100 * mw['max_share_shocked']:g}"`% of the universe at
+|SAR| ≥ `{python} mw['share_sigma']`. We also drop any event less than
+`{python} cfg['events']['min_gap_days']` trading days after the same source's previous
+kept event.
+
+**PROXY graph.** Two firms are linked if they share an industry label (NSE "Industry"
+for Nifty, GICS Sub-Industry for S&P). The predicted sign of a linked firm's response
+is the sign of the source shock.
+
+```{python}
+#| label: tbl-graph
+#| tbl-cap: "PROXY graph size per universe (usable tickers only)."
+md(graph, 1, {"universe": "Universe", "label": "Graph", "n_nodes": "Firms",
+             "n_groups": "Industry groups", "n_edges": "Links", "mean_degree": "Mean degree",
+             "isolated_nodes": "Isolated firms"})
+```
+
+**Test statistic.** For each (event, linked firm) pair, a *hit* means the linked firm's
+CAR[`{python} h1`,`{python} h2`] has the predicted sign. The primary statistic is the
+**sign-balanced hit rate**, the average of the hit rates after up-shocks and after
+down-shocks. We test it against 0.5 (one-sided, α = `{python} pe['alpha']`). Standard
+errors are clustered by event date, because events on the same day are not
+independent. A signed-CAR t-test with the same clustering is reported alongside. The
+reason for balancing by sign is given in @sec-null.
+
+# Results
+
+## Event counts (Study 2)
+
+```{python}
+#| label: fig-events
+#| fig-cap: "Study 2: source shocks per threshold, after each filtering step (log scale). Dashed line: gate G2."
+plots.fig_events(counts, G["G2"]);
+```
+
+```{python}
+#| label: tbl-events
+#| tbl-cap: "Source events and (event, linked firm) pairs by threshold."
+md(counts.assign(sigma=counts["sigma"].map(lambda x: f"{x:g}σ")),
+   cols={"universe": "Universe", "sigma": "Threshold", "raw": "Raw",
+         "after_market_filter": "After market filter", "clean": "Clean",
+         "clean_with_peers": "Clean, with links", "n_pairs": "Event–firm pairs"})
+```
+
+## Pipeline sanity (Study 3)
+
+```{python}
+#| label: fig-event-time
+#| fig-cap: "Study 3: mean signed abnormal return of the source stock around the shock day, with 95% CI (primary threshold)."
+plots.fig_event_time(et);
+```
+
+```{python}
+d0 = et[et["day"] == 0].set_index("universe")["mean_signed_ar"]
+pre = et[(et["day"] < -1)].groupby("universe")["mean_signed_ar"].apply(lambda s: s.abs().max())
+```
+
+By construction, the source stock moves a mean signed
+`{python} f(100 * d0.loc[P])`% on day 0 in `{python} P`. Abnormal returns before the
+event stay near zero (the largest absolute mean before day −1 is
+`{python} f(100 * pre.loc[P], 3)`%). This is consistent with a market model fitted only
+on pre-event data. A small move on day −1 is normal and reflects information leaking
+before the shock.
+
+## Planted-effect recovery and MDE (Study 4) {#sec-power}
+
+To measure power without looking at the real effect, each simulation randomises the
+sign of every source shock. Because the signs are random, the true effect is exactly
+zero, while the real abnormal returns, dates and link structure are kept. We then add a
+known effect δ to linked firms' CAR[`{python} h1`,`{python} h2`] in the predicted
+direction and record how often the test detects it
+(`{python} pe['n_sims']` simulations per δ). The MDE is the smallest δ detected with
+`{python} f"{100 * pe['target_power']:g}"`% power.
+
+```{python}
+#| label: fig-planted
+#| fig-cap: "Study 4: detection rate vs planted CAR effect, primary threshold, with 95% Wilson CI bands. Vertical line: MDE of the hit-rate test."
+main_pw = pw[(pw["sigma"] == K) & (pw["horizon"] == SHORT)]
+plots.fig_planted(main_pw, main_mde[main_mde["test"] == "hit"], pe["target_power"]);
+```
+
+In `{python} P`, the MDE is `{python} f(mde_hit.loc[P, 'mde_pp'])` pp of hit rate
+(`{python} f(mde_hit.loc[P, 'mde_bps'], 1)` bps) for the hit-rate test, and
+`{python} f(mde_car.loc[P, 'mde_bps'], 1)` bps for the CAR t-test. With no planted
+effect, the hit-rate test rejects
+`{python} f"{100 * mde_hit.loc[P, 'size_at_zero']:.1f}"`% of the time, close to the
+nominal `{python} f"{100 * pe['alpha']:g}"`%.
+
+```{python}
+#| label: tbl-mde
+#| tbl-cap: "MDE at 80% power by universe, threshold and horizon (sensitivity analysis). Size = rejection rate with no planted effect (nominal 0.05)."
+wide = mde.pivot_table(index=["universe", "sigma", "horizon"], columns="test",
+                      values=["mde_bps", "mde_pp", "size_at_zero"]).reset_index()
+wide.columns = ["_".join(c).strip("_") for c in wide.columns]
+wide["sigma"] = wide["sigma"].map(lambda x: f"{x:g}σ")
+wide["horizon"] = wide["horizon"].map({f"h{v[1]}": f"CAR[{v[0]},{v[1]}]" for v in cfg["horizons"].values()})
+md(wide, 2, {"universe": "Universe", "sigma": "Threshold", "horizon": "Horizon",
+             "mde_pp_hit": "Hit-rate MDE (pp)", "mde_bps_hit": "Hit-rate MDE (bps)",
+             "mde_bps_car": "CAR t-test MDE (bps)", "size_at_zero_hit": "Size, hit test",
+             "size_at_zero_car": "Size, CAR test"})
+```
+
+## Scaling (Study 5)
+
+```{python}
+#| label: fig-scaling
+#| fig-cap: "Study 5: MDE (hit-rate pp at 80% power) vs number of source events, from random event subsets. Dashed line: gate G4."
+plots.fig_scaling(scaling, G["G4"]);
+```
+
+```{python}
+need = scaling[scaling["mde_pp"] <= G["G4"]["max_mde_pp"]].groupby("universe")["n_events"].min()
+```
+
+The MDE falls steadily as events are added. In `{python} P`, G4 is already met with
+about `{python} f"{int(need.loc[P]):,}"` events out of the
+`{python} f"{int(ev_k.loc[P, 'clean_with_peers']):,}"` available. So the number of
+events is not what limits power. The likely limit is how strong the real effect is.
+
+## Null tests (Study 6) {#sec-null}
+
+Two placebo designs should give a hit rate of 0.5, each repeated
+`{python} n_perm` times:
+
+- **Shuffled edges:** real events and signs, with industry labels permuted across
+  firms.
+- **Random dates:** real sources and links, with event dates drawn at random from valid
+  non-market days.
+
+```{python}
+#| label: fig-null
+#| fig-cap: "Study 6: null distributions of the sign-balanced hit rate. Black line: 0.5; grey: 95% band."
+plots.fig_null(null, G["G3"]["band"]);
+```
+
+```{python}
+#| label: tbl-null
+#| tbl-cap: "Null-test summary. Balanced = sign-balanced hit rate (primary); raw = pooled hit rate (shown for the original G3 finding)."
+tab = nsum.assign(
+    null=nsum["null"].str.replace("_", " "),
+    band=[f"{a:.3f}–{b:.3f}" for a, b in nsum[["band_lo", "band_hi"]].to_numpy()],
+)
+md(tab, 3, {"universe": "Universe", "null": "Null", "mean_hit_rate": "Mean (balanced)",
+            "band": "95% band", "reject_rate_5pct": "Reject rate at 5%",
+            "contains_half": "Contains 0.5", "raw_mean_hit_rate": "Mean (raw)",
+            "raw_contains_half": "Raw contains 0.5", "mean_share_up": "Share up-shocks"})
+```
+
+```{python}
+ni = ns.loc[("nifty200", "shuffled_edges")]
+```
+
+**Finding: the raw hit rate is biased in Nifty 200.** In the first run, the gate used
+the raw (pooled) hit rate, and the Nifty shuffled-edges null centred at
+`{python} f(ni['raw_mean_hit_rate'], 3)` rather than 0.5, so G3 failed. Two things cause
+this. First, Nifty abnormal returns are right-skewed, so the median CAR is negative
+and fewer than half of firm-days are positive. Second,
+`{python} f"{100 * ni['mean_share_up']:.0f}"`% of Nifty shocks are upward. Together
+these push the pooled hit rate below 0.5 even for unrelated firms. The sign-balanced
+hit rate removes this bias (null mean `{python} f(ni['mean_hit_rate'], 3)`). The change
+was made after seeing this result, is logged in `docs/DECISIONS.md`, and is fixed in
+advance for Phase 2. S&P 500 shocks are close to sign-balanced, and S&P passed G3 under
+both statistics.
+
+# Gate summary
+
+```{python}
+#| label: tbl-gates
+#| tbl-cap: "Pre-set pass gates (primary threshold, short horizon). Primary = universe chosen for Phase 2."
+SHORT_METRIC = {"G1": "Usable tickers", "G2": f"Clean events ({K:g}σ)",
+                "G3": "Null 95% bands (shuffled / dates)", "G4": "MDE (hit-rate pp)"}
+md(gates.assign(metric=gates["gate"].map(SHORT_METRIC),
+                universe=[f"{u} (primary)" if p else u for u, p in gates[["universe", "primary"]].to_numpy()]),
+   cols={"universe": "Universe", "gate": "Gate", "metric": "Metric", "value": "Value",
+         "threshold": "Threshold", "result": "Result"})
+```
+
+```{python}
+#| output: asis
+if not all(gates.loc[gates["gate"] == "G4", "result"] == "PASS"):
+    print("**G4 failed in at least one universe.** Options (not chosen here): lower the "
+          "shock threshold, extend the price history, or use the CAR t-test as the "
+          "primary statistic.")
+```
+
+# Limitations
+
+- **Survivorship bias.** Universes are today's index members, so firms that were
+  delisted or dropped from the index are missing.
+- **PROXY graph.** Same-industry links are a stand-in. The Nifty labels are coarse
+  (mean degree `{python} f(gs.loc['nifty200', 'mean_degree'], 1)` vs
+  `{python} f(gs.loc['sp500', 'mean_degree'], 1)` for S&P), and the LLM graph will
+  differ in size and density.
+- **yfinance.** Unofficial data. Some histories are stitched (zero-volume stretches),
+  and the API changes over time. The data is cached and versions are pinned.
+- **Homogeneous planted effect.** The MDE assumes every linked firm responds equally.
+  Real effects are probably uneven, so the effective power is lower.
+- **Nifty standard errors.** The Nifty random-dates null rejects
+  `{python} f"{100 * ns.loc[('nifty200', 'random_dates'), 'reject_rate_5pct']:.1f}"`%
+  at a nominal 5%. Clustering by date alone slightly understates uncertainty there,
+  probably because CAR windows overlap across nearby dates.
+- **Likely null.** Large, liquid stocks may absorb linked news quickly, so the real
+  effect may be smaller than the MDE.
+
+# Recommendation
+
+In the primary universe (`{python} P`), all gates
+`{python} "pass" if all_pass[P] else "do not all pass"`. The project can be tested at
+this sample size with the sign-balanced hit rate. We recommend Phase 2 use `{python} P`
+as the primary universe and Nifty 200 as a secondary universe, with the statistic,
+thresholds and horizons fixed as in this report. Unlocking Phase 2 is a decision for the
+project owner.
+
+# References {.unnumbered}
+
+- Brown, S. J., & Warner, J. B. (1980). Measuring security price performance. *Journal of Financial Economics*, 8(3).
+- Brown, S. J., & Warner, J. B. (1985). Using daily stock returns: The case of event studies. *Journal of Financial Economics*, 14(1).
+- Cohen, L., & Frazzini, A. (2008). Economic links and predictable returns. *Journal of Finance*, 63(4).
+- Hoberg, G., & Phillips, G. (2016). Text-based network industries and endogenous product differentiation. *Journal of Political Economy*, 124(5).
+- MacKinlay, A. C. (1997). Event studies in economics and finance. *Journal of Economic Literature*, 35(1).

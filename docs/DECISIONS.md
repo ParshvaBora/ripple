@@ -1,0 +1,147 @@
+# Decisions log
+
+Every non-obvious choice is recorded here with its date and reason. Changes to gate
+thresholds must be made, and logged here, before the relevant results are seen.
+
+## 2026-11-25: Phase 1 setup
+
+- **Repo location.** The enclosing git repo was the user's home folder, so the project
+  now has its own repo (`git init` in the project folder). The specs were moved from the
+  project root into `docs/` to match CLAUDE.md.
+- **Folder name not changed yet.** The current folder name ends in a dot and a space.
+  Renaming it is still recommended but was deferred because it would break the open
+  working session. All Makefile and CI paths are relative, so the name doesn't affect
+  the build.
+- **Tooling.** Dependencies are managed by uv, with exact `==` pins in `pyproject.toml`
+  plus `uv.lock`. CI runs `uv sync --locked`.
+- **Phase 1 dependencies.** Only the Phase 1 stack (pandas, numpy, statsmodels,
+  yfinance) plus the plumbing it needs: matplotlib (figures), pyarrow (parquet price
+  cache), pyyaml (config). The Phase 2 libraries (scikit-learn, LightGBM,
+  sentence-transformers, networkx, Streamlit) are deferred until Phase 2 is unlocked.
+- **Primary statistic (agreed).** Sign hit-rate on CAR[1,5], with date-clustered
+  (block-bootstrap) intervals, because same-day events are correlated. Effects are
+  planted in basis points and also reported as hit-rate percentage points. A CAR t-test
+  is reported alongside.
+- **Primary shock threshold.** The pass gates are evaluated at 3σ. 2.5σ and 4σ are
+  reported as sensitivity checks.
+- **Universe choice (agreed).** All studies run on both Nifty 200 and S&P 500. The
+  universe is chosen at the gate summary table.
+- **Report and CI (agreed).** `make feasibility` runs locally and writes small results
+  files to `results/`, which are committed. CI renders the report from those files
+  without downloading data. Quarto renders the PDF with Typst (no LaTeX).
+- **Market proxy.** `^NSEI` (Nifty 50) and `^GSPC` are the starting market-model
+  benchmarks. Both are to be confirmed in the data check (M2).
+- **Market-wide day rule (starting values).** A day is dropped if |index return| > 2σ or
+  if more than 10% of the universe shocks that day. Same-source events within 20 trading
+  days of each other are dropped. These are set in `configs/feasibility.yaml`.
+- **`make graph` / `make app`** print LOCKED and exit with an error, because they belong
+  to Phase 2.
+- **Python 3.12+.** The pinned numpy (2.5.5) needs Python 3.12 or newer, so
+  `requires-python` is `>=3.12`. This is still within the spec's "3.11+".
+
+## 2026-11-25: M2 data check
+
+- **Sources.** Nifty 200 constituents come from the NSE CSV. It has a coarse `Industry`
+  column (about 20 groups), which is used as both sector and industry. S&P 500
+  constituents come from the Wikipedia table (GICS Sector and Sub-Industry). Yahoo
+  tickers use `-` in place of `.` (for example BRK.B becomes BRK-B). Both lists are
+  saved to `results/constituents_*.csv` as the universe snapshot (survivorship bias:
+  these are the current members).
+- **Prices.** yfinance 1.8.0 `download` with `auto_adjust=True`, in batches of 100.
+  Failed tickers are retried once. Prices are cached in `data/raw/` (git-ignored);
+  `--refresh` re-downloads them. The config `end` date is exclusive, so it was changed
+  to 2026-01-01 before any results were seen; data runs to 2025-12-31.
+- **Explicit pins for requests and lxml.** Both were already installed as yfinance
+  dependencies. They're now listed in `pyproject.toml` because our code imports them
+  directly (pandas `read_html` needs lxml).
+- **Missing-day definition.** A day counts as missing if it is a market-index trading
+  day inside the ticker's first-to-last span where the close is NaN or the volume is 0.
+  The zero-volume rule matters in practice: yfinance stitches predecessor histories
+  with zero volume for SW, FERG and AMCR (30–50% zero-volume days). G1 excludes them.
+- **Traded value.** Adjusted close × volume, median over valid days, in local
+  currency (INR or USD). It's only used to describe liquidity, so no FX conversion.
+
+## 2026-11-25: M3 study design (written before results were seen)
+
+- **Config additions, made before any study results.** `share_sigma: 2.0` (the |SAR|
+  level that counts as "shocked" for the market-wide-day rule). A finer planted-effect
+  grid (0–200 bps, 12 points) so the MDE isn't driven by grid spacing. Scaling sizes now
+  include 1600 events, with 10 random subsets × 40 sims per size.
+- **Study universe.** Only tickers that pass G1 are used for Studies 2–6.
+- **Market model.** Rolling OLS of each stock's daily simple return on the index
+  return, with parameters from days [t−250, t−30] (at least 200 observations). AR uses
+  each day's own pre-event parameters (a rolling market model). SAR = AR / residual sd.
+- **Clean events.** Drop market-wide days. Require 10 days before and 20 after. Per
+  source, keep an event only if it is ≥20 trading days after the previous *kept*
+  event (greedy). G2 counts clean events that have at least one PROXY-linked firm.
+- **PROXY graph.** Firms are linked if they share a `group_column` label (NSE Industry
+  for Nifty, GICS Sub-Industry for S&P). The predicted sign is the source shock's sign.
+- **Phase 1 never measures the real effect.** In the power study the shock signs are
+  randomised in every simulation, so the baseline effect is exactly zero by
+  construction. Real CARs, dates and link structure are kept, which preserves
+  volatility and cross-correlation. The planted effect δ bps is added to CAR[1,5] in the
+  (random) predicted direction. The real PROXY hit rate is a Phase 2 result.
+- **Inference.** Date-clustered (Liang–Zeger) standard errors computed analytically.
+  This was chosen over the block bootstrap agreed in the M1 plan because the
+  simulations need thousands of tests; the two are equivalent in large samples. Tests
+  are one-sided at α = 0.05. The power curve's CI bands are Wilson intervals across
+  simulations. MDE is the smallest δ with power ≥ 0.8 (linear interpolation), and it is
+  converted to hit-rate pp as the mean simulated lift at that δ.
+- **G3 operationalised.** For each null (shuffled edges = industry labels permuted
+  across firms; random dates = valid non-market days drawn at random, with the sign of
+  the source's AR on that day), the 2.5–97.5 percentile band of the null hit rate must
+  contain 0.5. Rejection rates at 5% are reported too.
+- **Gate settings.** G2, G3 and G4 are evaluated at 3σ on CAR[1,5]. Results at 2.5σ,
+  4σ and CAR[1,20] go in `results/mde.csv` as sensitivity checks.
+
+## 2026-11-25: M3 finding, awaiting user decision
+
+- **Nifty 200 fails G3 (shuffled-edges null).** The mean null hit rate is 0.490 and 82%
+  of permutations reject. Cause: Nifty abnormal returns are right-skewed (median
+  CAR[1,5] −19 bps, mean ≈ 0, only 47.7% positive) and 71% of 3σ shocks are positive,
+  so the raw hit rate sits below 0.5 even for unrelated firms. S&P 500 is sign-balanced
+  (48% positive shocks) and passes. This is a property of the raw hit-rate statistic,
+  not a code bug. The power study (G4) isn't affected because it randomises shock signs.
+  Gates are reported as pre-set. No method change has been made; the options are with
+  the user.
+
+## 2026-11-25: G3 resolution (user-approved, made after seeing M3 results)
+
+- **Primary universe = S&P 500.** It is the only universe that passed all four gates
+  under the statistic as pre-set (`primary_universe` in the config). Nifty 200 stays as
+  a secondary universe.
+- **Primary statistic changed to the sign-balanced hit rate**, 0.5 × (up-shock hit rate
+  + down-shock hit rate), with a date-clustered SE from each pair's linearised influence.
+  It is exactly 0.5 under no effect even when CARs are skewed and shocks are mostly one
+  sign. This change was made *after* seeing results, so the report must show the
+  original raw-hit-rate G3 failure for Nifty (kept in `null_summary.csv` as
+  `raw_mean_hit_rate` / `raw_contains_half`). It is fixed in advance for Phase 2.
+- **Outcome after the change.** Nifty shuffled-edges null mean is 0.501 (rejection
+  1.8%), and G3 passes for both universes. MDE is essentially unchanged (Nifty 1.09 pp,
+  S&P 1.08 pp).
+- **Remaining caveat.** The Nifty random-dates null rejects 8.2% at a nominal 5%, so
+  the Nifty standard errors are slightly too small. A likely cause is overlapping CAR
+  windows on nearby dates combined with the dense PROXY graph. This is reported as a
+  limitation, and it's one more reason S&P is the primary universe.
+
+## 2026-11-25: M4 report
+
+- **Figures are generated at render time** from the `results/*.csv` files by calling
+  `ripple.feasibility.plots`, so captions, labels and cross-references are Quarto's own,
+  and Typst never has to read image files outside `reports/`. The PNGs in
+  `results/figures/` are kept as quick-look copies.
+- **Every number in the report text is an inline `{python}` expression**. Tables use a
+  10-line Markdown helper rather than adding `tabulate`.
+- **Report dependencies**: a `report` dependency group (ipykernel, nbclient, nbformat,
+  pinned). `make setup` installs every group.
+- **CI** (`report.yml`) renders from the committed `results/` folder (about 0.9 MB),
+  with no download, and deploys to GitHub Pages: the HTML becomes `index.html` and the
+  PDF is linked alongside it. Repo Settings → Pages → Source must be set to "GitHub
+  Actions".
+
+## 2026-11-25: Phase 2 unlocked
+
+- The project owner unlocked Phase 2 (prototype) after all Phase 1 gates passed in the
+  primary universe (S&P 500). Fixed for Phase 2: the sign-balanced hit rate, 3σ events,
+  CAR[1,5] as the primary horizon (CAR[1,20] secondary), date-clustered SEs, S&P 500
+  primary and Nifty 200 secondary.

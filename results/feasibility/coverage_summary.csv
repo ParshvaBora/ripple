@@ -1,0 +1,3 @@
+universe,n_constituents,n_resolved,median_years,median_missing_pct,median_traded_value,currency,n_passing_g1,g1_threshold,G1
+nifty200,200,199,11.0,0.037,887787865.5496216,INR,175,150,PASS
+sp500,503,500,11.0,0.0,157909798.02017212,USD,485,150,PASS

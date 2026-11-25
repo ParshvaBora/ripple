@@ -1,0 +1,9 @@
+universe,gate,metric,value,threshold,result,primary
+nifty200,G1,tickers with >=5y and <5% missing,175,>= 150,PASS,False
+nifty200,G2,clean source events at 3σ,2907,>= 300,PASS,False
+nifty200,G3,"0.5 inside null band (shuffled edges, random dates)",0.495–0.507 / 0.494–0.511,95% band contains 0.5,PASS,False
+nifty200,G4,"MDE hit rate (pp), CAR[1,5], 3σ",1.09,<= 6.0,PASS,False
+sp500,G1,tickers with >=5y and <5% missing,485,>= 150,PASS,True
+sp500,G2,clean source events at 3σ,8359,>= 300,PASS,True
+sp500,G3,"0.5 inside null band (shuffled edges, random dates)",0.495–0.505 / 0.491–0.506,95% band contains 0.5,PASS,True
+sp500,G4,"MDE hit rate (pp), CAR[1,5], 3σ",1.08,<= 6.0,PASS,True
