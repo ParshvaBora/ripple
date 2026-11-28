@@ -9,6 +9,7 @@ data/
 reports/_freeze/
 reports/*_files/
 reports/*.html
+!reports/index.html
 reports/*.pdf
 _site/
 .quarto/

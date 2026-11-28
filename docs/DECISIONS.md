@@ -319,5 +319,7 @@ second, separately labelled test, not a re-analysis of the first).
 - Every number is read at render time from `results/prototype/` and `app_data/`; the
   scorecard table therefore updates as the daily scan scores new alerts.
 - Figures are shown from code cells (Typst cannot read images outside `reports/`).
-- References to 2025-26 arXiv/FinNLP papers give a bracketed description, not the exact
-  title, until the titles and authors are checked against the sources.
+- References checked against the sources (2026-11-28): exact titles and authors are
+  used. arXiv:2606.29290 (supply-chain propagation of text signals) was withdrawn by
+  its author and is no longer cited. Huang et al. (2026) is described from its abstract
+  (LLM filters edges of a 10-K-embedding network), not more specifically.

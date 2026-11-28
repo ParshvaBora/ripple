@@ -142,14 +142,19 @@ examined. Every return analysis refuses to run if the graph files change.
 
 # Related work
 
-- **LLM-built firm graphs.** Huang et al. (2026) propose embedding-based candidate pairs
-  labelled by an LLM into competitor, supply-chain, complementary, substitute and peer
-  relations, with firms anonymised. Our pipeline follows that design. Zhou et al. (2025)
-  extract stock-relationship graphs with zero-shot LLM prompting; InterCorpRel-LLM (2025) studies inter-company relation extraction with LLMs.
+- **LLM-built firm graphs.** Huang et al. (2026) build a stock network from 10-K
+  embeddings and use an LLM to filter its edges, which improves a cross-stock
+  long-short strategy on the S&P 500 (2011–2019). Our pipeline adapts that two-stage
+  design (embedding shortlist, then LLM judgment). Zhou, Costa Sperb & Ma (2025) extract
+  stock-relationship graphs with zero-shot LLMs. Sun et al. (2025) combine graph neural
+  networks with an LLM to identify supply relations, trained on proprietary supply-chain
+  data. Köse et al. (2026) reconstruct temporal multi-relational networks of
+  semiconductor firms from company web pages with LLMs, and Yang & Zhang (2026) extract
+  point-in-time, directed economic graphs from corporate disclosures.
 - **Links and return predictability.** Cohen & Frazzini (2008) find that returns spread
-  slowly along hand-collected customer–supplier links. Recent work builds firm networks
-  with LLMs (arXiv 2605.15842), point-in-time LLM economic graphs (arXiv 2607.15640),
-  and studies propagation of text signals along supply chains (arXiv 2606.29290).
+  slowly along hand-collected customer–supplier links. Huang et al. (2026) report
+  cross-stock predictability at portfolio level; we test a different question, the
+  1–5-day reaction of linked firms to a single firm's shock.
 - **Text similarity as a baseline.** Hoberg & Phillips (2016) define industries from
   10-K text similarity; our embedding-similarity baseline plays this role.
 
@@ -392,14 +397,11 @@ exactly that, with evidence that updates as new shocks are scored.
 
 # References {.unnumbered}
 
-Descriptions in square brackets summarise a source; they are not its exact title.
-
 - Cohen, L., & Frazzini, A. (2008). Economic links and predictable returns. *Journal of Finance*, 63(4).
 - Hoberg, G., & Phillips, G. (2016). Text-based network industries and endogenous product differentiation. *Journal of Political Economy*, 124(5).
-- Huang, Fan, Hu & Ye (2026). [Embedding-shortlisted, LLM-labelled firm relationship graph]. arXiv:2604.19476.
+- Huang, Y., Fan, Z., Hu, K., & Ye, Y. (2026). Cross-stock predictability via LLM-augmented semantic networks. arXiv:2604.19476.
+- Köse, S., Diem, C., Dervic, E., Friesenbichler, K., Heiler, G., Hurt, J., Picatto, H., & Klimek, P. (2026). Reconstructing temporal multi-relational firm networks at scale using large language models. The case of the semiconductor industry. arXiv:2605.15842.
 - MacKinlay, A. C. (1997). Event studies in economics and finance. *Journal of Economic Literature*, 35(1).
-- Zhou et al. (2025). [Zero-shot LLM extraction of stock relationship graphs]. Proceedings of the FinNLP 2025 workshop. https://aclanthology.org/2025.finnlp-2.2.pdf
-- InterCorpRel-LLM (2025). [Inter-company relation extraction with LLMs]. arXiv:2510.09735.
-- arXiv:2605.15842 (2026). [Firm networks built with LLMs].
-- arXiv:2606.29290 (2026). [Supply-chain propagation of text-based signals].
-- arXiv:2607.15640 (2026). [Point-in-time LLM economic graphs].
+- Sun, Q., Zheng, J., Jin, B., Chen, L., & Peng, Y. (2025). InterCorpRel-LLM: Enhancing financial relational understanding with graph-language models. arXiv:2510.09735.
+- Yang, F., & Zhang, L. (2026). LLM latent edge measurement: Point-in-time economic graphs for quantitative investing from corporate disclosures. arXiv:2607.15640.
+- Zhou, H., Costa Sperb, L. F., & Ma, T. (2025). Zero-shot extraction of stock relationship graphs with LLMs. In *Proceedings of the 10th Workshop on Financial Technology and Natural Language Processing (FinNLP)*, 12–18. doi:10.18653/v1/2025.finnlp-2.2.
