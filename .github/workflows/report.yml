@@ -26,12 +26,16 @@ jobs:
       - name: Install dependencies (locked)
         run: uv sync --locked --all-groups
       - name: Render report (HTML + PDF)
-        run: uv run quarto render reports/feasibility.qmd
+        run: |
+          uv run quarto render reports/feasibility.qmd
+          uv run quarto render reports/results.qmd
       - name: Assemble site
         run: |
           mkdir -p _site
           cp reports/feasibility.html _site/index.html
           cp reports/feasibility.pdf _site/feasibility.pdf
+          cp reports/results.html _site/results.html
+          cp reports/results.pdf _site/results.pdf
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

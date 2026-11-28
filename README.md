@@ -16,7 +16,7 @@ never buy or sell advice.
 | 2 | Volatility spillover test (pre-registered) | done: passes in both markets |
 | 2 | P3 learned model (walk-forward) | done: no better than chance |
 | 2 | P4 Exposure Monitor app with a learning loop | done |
-| 2 | P5 results section in the report | next |
+| 2 | P5 results report ([reports/results.qmd](reports/results.qmd)) | done |
 
 Specs: [`docs/PROJECT_BRIEF.md`](docs/PROJECT_BRIEF.md),
 [`docs/FEASIBILITY_SPEC.md`](docs/FEASIBILITY_SPEC.md),
@@ -33,7 +33,7 @@ make setup        # install pinned dependencies into .venv
 make test         # run the offline test suite
 make lint         # ruff check + format check
 make feasibility  # run the Phase 1 studies (downloads price data)
-make report       # render reports/feasibility.qmd
+make report       # render both reports (feasibility + results)
 make graph        # P1: build the LLM graph (needs ANTHROPIC_API_KEY; already committed)
 make study        # P2: direction study vs baseline graphs
 make volatility   # pre-registered volatility spillover test

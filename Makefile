@@ -18,6 +18,7 @@ feasibility:
 # Renders HTML + PDF (Typst) from the committed results/ files; needs Quarto installed.
 report:
 	uv run quarto render reports/feasibility.qmd
+	uv run quarto render reports/results.qmd
 
 # Loads ANTHROPIC_API_KEY from .env when present (never committed).
 ENV := $(if $(wildcard .env),--env-file .env,)

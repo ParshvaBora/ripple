@@ -309,3 +309,15 @@ second, separately labelled test, not a re-analysis of the first).
   runs anywhere the repo is cloned. `ar.parquet` (float32 abnormal returns, ~10 MB for
   both markets) powers the event replay. Dependencies: `streamlit==1.67.0`,
   `pyvis==0.3.2`.
+
+## P5 - results report
+
+- **Separate file, not appended** (`reports/results.qmd`). The spec says "appended to the
+  report"; a second short-paper document keeps the Phase 1 feasibility report exactly
+  as delivered and gives deliverable (4), "results suitable for a short paper", its own
+  file. `make report` renders both; the Pages workflow publishes both.
+- Every number is read at render time from `results/prototype/` and `app_data/`; the
+  scorecard table therefore updates as the daily scan scores new alerts.
+- Figures are shown from code cells (Typst cannot read images outside `reports/`).
+- References to 2025-26 arXiv/FinNLP papers give a bracketed description, not the exact
+  title, until the titles and authors are checked against the sources.

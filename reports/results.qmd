@@ -1,0 +1,405 @@
+---
+title: "Ripple: Phase 2 Results"
+subtitle: "An LLM-built company-link graph, tested on how shocks spread to linked stocks"
+author: "Ripple project team"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+    embed-resources: true
+  typst:
+    toc: true
+    number-sections: true
+    papersize: a4
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+from pathlib import Path
+
+import pandas as pd
+import yaml
+from IPython.display import Image, Markdown
+
+from ripple.monitor import appdata
+
+ROOT = Path("..")
+cfg = yaml.safe_load(open(ROOT / "configs" / "prototype.yaml"))
+fcfg = yaml.safe_load(open(ROOT / cfg["study"]["feasibility_config"]))
+R = ROOT / cfg["study"]["results_dir"]
+P = cfg["primary_universe"]
+UNAME = {"sp500": "S&P 500", "nifty200": "Nifty 200"}
+
+
+def t(name):
+    return pd.read_csv(R / f"{name}.csv")
+
+
+def md(df, cols, digits=3):
+    """DataFrame -> pipe-table Markdown; `cols` maps column -> header."""
+    df = df[list(cols)].rename(columns=cols)
+
+    def fmt(v):
+        if isinstance(v, float):
+            if pd.isna(v):
+                return "–"
+            if v.is_integer() and abs(v) >= 1:
+                return f"{int(v):,}"
+            return f"{v:,.{digits}f}"
+        if isinstance(v, int):
+            return f"{v:,}"
+        return str(v)
+
+    head = "| " + " | ".join(df.columns) + " |"
+    sep = "|" + "|".join("---" for _ in df.columns) + "|"
+    rows = ["| " + " | ".join(fmt(v) for v in r) + " |" for r in df.itertuples(index=False)]
+    return Markdown("\n".join([head, sep, *rows]))
+
+
+def f(x, d=2):
+    return f"{x:,.{d}f}"
+
+
+res, diffs, gstats = t("results"), t("diffs"), t("graph_stats")
+rnd, brk = t("random_summary").set_index("universe"), t("breakdown")
+vres, vdiff = t("vol_results"), t("vol_diffs")
+vrnd, vbrk = t("vol_random_summary").set_index("universe"), t("vol_breakdown")
+p3, p3y = t("p3_metrics"), t("p3_by_year")
+p4 = t("p4_evidence_eval")
+
+main = res[(res["sample"] == "all") & (res["horizon"] == "h5")]
+M = main.set_index(["universe", "graph"])
+D = diffs[(diffs["sample"] == "all") & (diffs["horizon"] == "h5")].set_index(["universe", "vs"])
+V = vres[vres["window"] == "v5"].set_index(["universe", "graph"])
+VD = vdiff[vdiff["window"] == "v5"].set_index(["universe", "vs"])
+P3 = p3.set_index(["universe", "model"])
+
+graphs = {u: pd.read_csv(ROOT / "graph" / f"llm_graph_{u}.csv") for u in cfg["universes"]}
+n_pairs = sum(len(g) for g in graphs.values())
+n_firms = {u: len(pd.unique(g[["ticker_a", "ticker_b"]].values.ravel())) for u, g in graphs.items()}
+
+alerts = {u: pd.read_csv(ROOT / cfg["monitor"]["app_dir"] / f"alerts_{u}.csv")
+          for u in cfg["universes"]}
+score = pd.concat([appdata.scorecard(a).assign(universe=u) for u, a in alerts.items()])
+SC = score.set_index(["universe", "source"])
+n_live = {u: int((a["source"] == "live").sum()) for u, a in alerts.items()}
+n_live_scored = {u: int(((a["source"] == "live") & a["scored"].astype(bool)).sum())
+                 for u, a in alerts.items()}
+
+base_abs = {u: pd.read_csv(ROOT / cfg["monitor"]["app_dir"] / u / "relation_evidence.csv")
+            .eval("base_abs_sar * n_obs").sum()
+            / pd.read_csv(ROOT / cfg["monitor"]["app_dir"] / u / "relation_evidence.csv")["n_obs"].sum()
+            for u in cfg["universes"]}
+vol_pct = {u: 100 * V.loc[(u, "LLM"), "mean_excess"] / base_abs[u] for u in cfg["universes"]}
+e = p4[p4["universe"] == P].set_index("test_year")
+y0, y1 = e.index.min(), e.index.max()
+```
+
+::: {.callout-note}
+**This is not investment advice.** Ripple maps which firms are exposed to a shock and
+reports how linked firms have behaved in the past. Every number, table and figure here
+is read from files written by code (`make study`, `make volatility`, `make model`,
+`make app-data`). Design choices are logged in `docs/DECISIONS.md`. The feasibility
+study (Phase 1) is a separate report.
+:::
+
+# Abstract {.unnumbered}
+
+We build a company-link graph by asking an LLM to label `{python} f"{n_pairs:,}"`
+shortlisted pairs of S&P 500 and Nifty 200 firms from anonymised business descriptions,
+freeze it, and test it on 3σ abnormal-return shocks from 2017 to November 2026. In the
+primary universe (`{python} UNAME[P]`), linked firms do **not** move in a predictable
+*direction* after a shock: the sign-balanced hit rate is
+`{python} f(M.loc[(P, 'LLM'), 'hit_rate'], 3)` (0.5 = chance), and walk-forward
+models do no better (AUC `{python} f(P3.loc[(P, 'logistic'), 'auc'], 3)`). They do move
+**more than usual**: a pre-registered volatility test finds excess |abnormal return| of
+`{python} f(V.loc[(P, 'LLM'), 'mean_excess'], 3)` standard deviations over days 1–5
+(about `{python} f(vol_pct[P], 1)`% above normal), against a random-link 95% band of
+`{python} f(vrnd.loc[P, 'random_lo'], 3)`–`{python} f(vrnd.loc[P, 'random_hi'], 3)`
+(permutation p = `{python} f(vrnd.loc[P, 'p_value'], 3)`). The LLM graph matches the best
+cheap baselines rather than beating them, but the pairs it keeps carry the effect and
+the pairs it rejects largely do not. We package this as an exposure monitor whose
+per-link evidence sharpens as shocks accumulate.
+
+# Introduction
+
+Phase 1 showed that, with free daily data, a spillover of about one percentage point of
+hit rate would be detectable. Phase 2 asks the substantive questions:
+
+1. Does an LLM, reading only company descriptions, produce a useful link graph?
+2. After a large firm-specific shock, do linked firms move in the predicted direction,
+   and does the LLM graph do better than simple alternatives?
+3. If direction is not predictable, is anything else about linked firms' behaviour
+   reliable enough to be useful?
+
+The graph was built from text only and frozen (SHA-256 lock) before any return was
+examined. Every return analysis refuses to run if the graph files change.
+
+# Related work
+
+- **LLM-built firm graphs.** Huang et al. (2026) propose embedding-based candidate pairs
+  labelled by an LLM into competitor, supply-chain, complementary, substitute and peer
+  relations, with firms anonymised. Our pipeline follows that design. Zhou et al. (2025)
+  extract stock-relationship graphs with zero-shot LLM prompting; InterCorpRel-LLM (2025) studies inter-company relation extraction with LLMs.
+- **Links and return predictability.** Cohen & Frazzini (2008) find that returns spread
+  slowly along hand-collected customer–supplier links. Recent work builds firm networks
+  with LLMs (arXiv 2605.15842), point-in-time LLM economic graphs (arXiv 2607.15640),
+  and studies propagation of text signals along supply chains (arXiv 2606.29290).
+- **Text similarity as a baseline.** Hoberg & Phillips (2016) define industries from
+  10-K text similarity; our embedding-similarity baseline plays this role.
+
+# The LLM graph
+
+```{python}
+#| label: tbl-graph
+#| tbl-cap: "LLM graph: shortlisted pairs and labels per universe (frozen before any return analysis)."
+rows = []
+for u, g in graphs.items():
+    c = g["relation"].value_counts()
+    rows.append({"universe": UNAME[u], "firms": n_firms[u], "pairs": len(g),
+                 "linked": int((g["relation"] != "unrelated").sum()),
+                 **{r: int(c.get(r, 0)) for r in
+                    ["peer", "competitor", "supply_chain", "complementary", "substitute",
+                     "unrelated"]}})
+md(pd.DataFrame(rows), {c: c.replace("_", " ") for c in rows[0]})
+```
+
+Candidates are each firm's top
+`{python} cfg['graph']['top_k_embedding']` most similar descriptions
+(`{python} cfg['graph']['embedding_model'].split('/')[-1]` embeddings) plus its top
+`{python} cfg['graph']['top_k_sector']` within its sector, symmetrised; share classes of
+the same company are removed. `{python} cfg['graph']['llm']['model']` labels each pair
+with a relation, direction, expected sign, confidence and a one-sentence reason, under a
+JSON schema, with names and tickers masked as "Firm A" / "Firm B". The LLM gave a
+definite sign for only a minority of links, so the direction test uses **rule A**:
+every link predicts "moves with the shock" except links the LLM marked −1.
+
+# Method
+
+Shocks, abnormal returns and statistics are exactly as in the Phase 1 report: rolling
+market model, |SAR| ≥ `{python} fcfg['events']['primary_sigma']`, market-wide days
+dropped, `{python} fcfg['events']['min_gap_days']`-day gap per source, horizons
+CAR[1,5] (primary) and CAR[1,20]. The price window is extended to 2026-11-25 and tests
+start on `{python} cfg['study']['test_start']`. The same events are scored on every
+graph:
+
+- **LLM**: linked pairs (relation ≠ unrelated).
+- **LLM-rejected**: shortlisted pairs the LLM labelled unrelated.
+- **Industry**: the Phase 1 PROXY graph (shared industry label).
+- **Embedding**: the most similar descriptions overall, same number of links as LLM.
+- **Co-movement**: the most correlated abnormal returns in the *previous* year, same
+  number of links as LLM.
+- **Random**: `{python} cfg['study']['n_random']` copies of the LLM graph with firm names
+  shuffled.
+
+LLM-minus-baseline differences are computed on the same events, with standard errors
+clustered on event dates.
+
+# Results
+
+## Direction: not predictable in the primary universe
+
+```{python}
+#| label: tbl-direction
+#| tbl-cap: "Direction test, CAR[1,5], 3σ shocks from 2017. Hit rate: share of linked firms moving as predicted, balanced across up and down shocks (0.5 = chance). z and t use date-clustered SEs."
+d = main.assign(universe=main["universe"].map(UNAME))
+md(d, {"universe": "universe", "graph": "graph", "hit_rate": "hit rate", "hit_z": "z",
+       "car_bps": "signed CAR (bps)", "car_t": "t", "n_events": "events",
+       "n_pairs": "pairs"})
+```
+
+```{python}
+#| label: fig-direction
+#| fig-cap: "Hit rate and signed CAR per graph with 95% CIs; grey band: 95% range of shuffled copies of the LLM graph."
+Image(filename=str(R / "figures" / "fig_p1_hit_rates.png"))
+```
+
+In the `{python} UNAME[P]`, no graph is distinguishable from chance; the LLM graph's
+hit rate sits inside the shuffled-graph band (permutation p =
+`{python} f(rnd.loc[P, 'p_hit'], 3)`). In the Nifty 200, linked firms do drift in the
+predicted direction (LLM hit rate `{python} f(M.loc[('nifty200', 'LLM'), 'hit_rate'], 3)`,
+signed CAR `{python} f(M.loc[('nifty200', 'LLM'), 'car_bps'], 1)` bps, shuffled-graph
+p = `{python} f(rnd.loc['nifty200', 'p_hit'], 3)`), but the LLM graph is level with the
+embedding and co-movement graphs (@tbl-diffs). Because the primary universe was fixed in
+Phase 1, the Nifty result is reported as secondary.
+
+```{python}
+#| label: tbl-diffs
+#| tbl-cap: "LLM graph minus each baseline on the same events, CAR[1,5]. Positive = LLM better."
+d = diffs[(diffs["sample"] == "all") & (diffs["horizon"] == "h5")]
+d = d.assign(universe=d["universe"].map(UNAME))
+md(d, {"universe": "universe", "vs": "vs", "diff_hit_pp": "hit rate diff (pp)",
+       "diff_hit_z": "z", "diff_car_bps": "CAR diff (bps)", "diff_car_t": "t"}, 2)
+```
+
+Breakdowns by relation type and confidence (@fig-relations) and the split before and
+after the LLM's training-data cutoff (@fig-cutoff) are exploratory: with 32 headline
+comparisons, single |z| values near 2 are expected by chance, and the post-cutoff sample
+has only a few hundred events.
+
+```{python}
+#| label: fig-relations
+#| fig-cap: "LLM graph by relation type and by LLM confidence (hit rate, CAR[1,5], 95% CI)."
+Image(filename=str(R / "figures" / "fig_p3_relations.png"))
+```
+
+```{python}
+#| label: fig-cutoff
+#| fig-cap: "Hit rate before (filled) and after (open) the LLM's training-data cutoff, 2026-07-01."
+Image(filename=str(R / "figures" / "fig_p4_cutoff.png"))
+```
+
+## Learned model: no better than the rule
+
+```{python}
+#| label: tbl-model
+#| tbl-cap: "Walk-forward model (train on earlier years, test on each year 2019–2026). AUC with a 95% bootstrap CI over event days; log-loss skill = % improvement over the base rate."
+d = p3.assign(universe=p3["universe"].map(UNAME),
+              ci=[f"{a:.3f}–{b:.3f}" for a, b in zip(p3["auc_lo"], p3["auc_hi"])])
+md(d, {"universe": "universe", "model": "model", "auc": "AUC", "ci": "95% CI",
+       "log_loss_skill_pct": "log-loss skill (%)", "all_hit_rate": "hit rate (following calls)"})
+```
+
+Combining 18 features (LLM labels, description similarity, previous-year co-movement,
+shock size, the linked firm's own same-day move) does not predict direction in the
+`{python} UNAME[P]`. In the Nifty 200, logistic regression has a small out-of-sample AUC
+edge, but its probabilities are no better than the base rate and the simple LLM-link
+rule gives the better hit rate. LightGBM fits noise (@fig-auc).
+
+```{python}
+#| label: fig-auc
+#| fig-cap: "Out-of-sample AUC by test year (0.5 = chance)."
+Image(filename=str(R / "figures" / "fig_p5_auc_by_year.png"))
+```
+
+## Movement size: a pre-registered test passes
+
+After the direction results, we registered a second hypothesis in the decision log, in
+a commit made before running it: linked firms move **more than usual, in either
+direction**, over days 1–5. The measure is the linked firm's mean |SAR| over days 1–5
+minus its own mean over days −60 to −11.
+
+```{python}
+#| label: tbl-vol
+#| tbl-cap: "Excess |SAR| over days 1–5 (standard deviations of the firm's normal abnormal move). Random: 95% range of shuffled LLM graphs; p: one-sided permutation p-value."
+d = vrnd.reset_index().assign(
+    universe=lambda x: x["universe"].map(UNAME),
+    band=lambda x: [f"{a:.3f} to {b:.3f}" for a, b in zip(x["random_lo"], x["random_hi"])],
+    pct=[f"{vol_pct[u]:.1f}%" for u in vrnd.index],
+)
+md(d, {"universe": "universe", "llm_mean": "LLM graph", "pct": "% above normal",
+       "band": "random graphs (95%)", "p_value": "p"})
+```
+
+```{python}
+#| label: fig-vol
+#| fig-cap: "Excess |SAR| over days 1–5 per graph (95% CI); grey band: shuffled LLM graphs."
+Image(filename=str(R / "figures" / "fig_p8_volatility.png"))
+```
+
+The pre-registered primary test passes in the `{python} UNAME[P]`
+(p = `{python} f(vrnd.loc[P, 'p_value'], 3)`), and also in the Nifty 200. The LLM's
+labelling step matters: linked pairs show more excess movement than the pairs it
+rejected (difference `{python} f(VD.loc[(P, 'LLM-rejected'), 'diff'], 3)`,
+t = `{python} f(VD.loc[(P, 'LLM-rejected'), 't'], 1)` in the `{python} UNAME[P]`). Against
+other graphs the LLM is level with embedding and co-movement links; plain industry links
+are stronger in the `{python} UNAME[P]`
+(t = `{python} f(VD.loc[(P, 'Industry'), 't'], 1)`) and weaker in the Nifty 200
+(t = `{python} f(VD.loc[('nifty200', 'Industry'), 't'], 1)`). The effect is largest for
+competitor and peer links and has mostly faded by day 20.
+
+## Exposure monitor: evidence that sharpens with history
+
+The prototype app turns the volatility result into a risk map: for each new shock it
+lists linked holdings, the LLM's reason, and the expected extra movement for that link.
+Each link's estimate is shrunk toward its relation-type average (empirical Bayes) and
+leans on its own record as shocks accumulate.
+
+```{python}
+#| label: tbl-evidence
+#| tbl-cap: "Walk-forward check of per-link evidence, primary universe: % lower squared error than the overall average when predicting each link's next reaction (fitted on all earlier years)."
+d = e.reset_index().assign(
+    test_year=lambda x: x["test_year"].astype(str),
+    share_with_history=lambda x: [f"{100 * v:.0f}%" for v in x["share_with_history"]],
+)
+md(d, {"test_year": "test year", "share_with_history": "share with history",
+       "skill_relation_pct": "relation average (%)", "skill_raw_pct": "raw per-link (%)",
+       "skill_shrunk_pct": "shrunk per-link (%)", "corr_shrunk": "corr (shrunk)"})
+```
+
+Raw per-link averages overfit; shrunk estimates improve on the overall average in most
+years, from `{python} f(e.loc[y0, 'skill_shrunk_pct'])`% in `{python} y0` to
+`{python} f(e.loc[y1, 'skill_shrunk_pct'])`% in `{python} y1`. Gains are small because a
+single shock's outcome is noisy. In the Nifty 200, with less history per link, the
+pattern is mixed.
+
+```{python}
+#| label: tbl-scorecard
+#| tbl-cap: "Alert scorecard. Each alert (shock × linked firm) is scored 5 trading days later and compared with a random unlinked firm on the same days. Simulated: alerts from 2026-07-01 using evidence fitted only on earlier events."
+d = score.reset_index(drop=True).assign(universe=lambda x: x["universe"].map(UNAME))
+d["diff_ci"] = [f"{m:+.3f} ({m - 1.96 * s:+.3f} to {m + 1.96 * s:+.3f})"
+                for m, s in zip(d["diff"], d["diff_se"])]
+md(d, {"universe": "universe", "source": "source", "n_alerts": "alerts",
+       "n_shock_days": "shock days", "alerted_excess": "alerted firms",
+       "control_excess": "controls", "diff_ci": "difference (95% CI)"})
+```
+
+On simulated alerts after the LLM's training cutoff, alerted `{python} UNAME[P]` firms
+moved more than unlinked controls; Nifty 200 alerts did not. The live log started on
+2026-11-26 (`{python} n_live[P]` `{python} UNAME[P]` and `{python} n_live['nifty200']`
+Nifty 200 alerts so far, `{python} n_live_scored[P] + n_live_scored['nifty200']` scored)
+and grows daily through a scheduled job.
+
+# Discussion
+
+What we can claim:
+
+- An LLM reading anonymised descriptions produces a sensible link graph for well under a
+  dollar, and its keep/reject decisions carry information.
+- Large firm-specific shocks raise the volatility of linked firms for about a week. This
+  passed a pre-registered test in both markets.
+- The LLM graph is as good as the best cheap alternatives for this, not better, and it
+  adds a human-readable reason for each link.
+
+What we cannot claim:
+
+- That linked firms' direction is predictable in US large caps. It is not, by any graph
+  or model we tried.
+- That the LLM graph beats description similarity or co-movement.
+
+# Limitations
+
+- **Survivorship and look-ahead.** Universes are today's index members, and the business
+  descriptions are from 2026, applied to events back to 2017.
+- **LLM knowledge.** Names are masked, but product names can identify firms. The
+  post-cutoff split is small.
+- **Data.** Yahoo Finance via yfinance; unofficial and revised over time.
+- **Multiple comparisons.** Only the primary tests were fixed in advance; breakdowns are
+  exploratory.
+- **Small effects.** Average effects hide large variation between shocks.
+
+# Conclusion
+
+Ripple does not forecast price direction. It does map, cheaply and with stated reasons,
+which firms are exposed to a shock, and it shows, with a pre-registered test, that those
+firms tend to move more than usual for about a week. The exposure monitor presents
+exactly that, with evidence that updates as new shocks are scored.
+
+# References {.unnumbered}
+
+Descriptions in square brackets summarise a source; they are not its exact title.
+
+- Cohen, L., & Frazzini, A. (2008). Economic links and predictable returns. *Journal of Finance*, 63(4).
+- Hoberg, G., & Phillips, G. (2016). Text-based network industries and endogenous product differentiation. *Journal of Political Economy*, 124(5).
+- Huang, Fan, Hu & Ye (2026). [Embedding-shortlisted, LLM-labelled firm relationship graph]. arXiv:2604.19476.
+- MacKinlay, A. C. (1997). Event studies in economics and finance. *Journal of Economic Literature*, 35(1).
+- Zhou et al. (2025). [Zero-shot LLM extraction of stock relationship graphs]. Proceedings of the FinNLP 2025 workshop. https://aclanthology.org/2025.finnlp-2.2.pdf
+- InterCorpRel-LLM (2025). [Inter-company relation extraction with LLMs]. arXiv:2510.09735.
+- arXiv:2605.15842 (2026). [Firm networks built with LLMs].
+- arXiv:2606.29290 (2026). [Supply-chain propagation of text-based signals].
+- arXiv:2607.15640 (2026). [Point-in-time LLM economic graphs].
