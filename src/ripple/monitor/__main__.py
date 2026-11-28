@@ -19,7 +19,7 @@ import yaml
 from ripple.feasibility import data, events
 from ripple.feasibility.config import load_config
 from ripple.graph import freeze, text
-from ripple.monitor import alerts, evidence, history
+from ripple.monitor import alerts, evidence, history, news, notify
 from ripple.study.__main__ import build_graphs, prepare
 
 PRE = 60  # baseline window needs 60 trading days before a shock
@@ -49,6 +49,8 @@ def build(cfg, fcfg, u) -> pd.DataFrame:
     prep = prepare(cfg, fcfg, u)
     h = history.history_rows(prep, build_graphs(cfg, prep, u)["LLM"])
     pairs, rels = evidence.fit(h)
+    cols = ["date", "src", "peer", "relation", "x", "base_abs", "same_dir"]
+    h[cols].to_parquet(out / "link_history.parquet", compression="zstd")  # daily refit base
     pairs.to_csv(out / "pair_evidence.csv", index=False)
     rels.to_csv(out / "relation_evidence.csv", index=False)
     prep["firms"].to_csv(out / "firms.csv", index=False)
@@ -97,30 +99,70 @@ def scan(cfg, fcfg, u) -> None:
     recent = mm["sar"].index[-mcfg["recent_days"] :]
     shocks = ev[ev["date"].isin(recent)].rename(columns={"ticker": "src"})
     d = Path(mcfg["app_dir"]) / u
-    pairs, rels = pd.read_csv(d / "pair_evidence.csv"), pd.read_csv(d / "relation_evidence.csv")
+    win = tuple(mcfg["score_window"])
+
+    # 1. score alerts whose 5-day window has now passed
+    old = read_log(cfg, u)
+    if old is not None:
+        old = alerts.score(old, mm["sar"].abs(), win, ar=mm["ar"])
+
+    # 2. refit per-link evidence: build history + every scored live alert (daily learning)
+    hist = pd.read_parquet(d / "link_history.parquet")
+    live = alerts.live_history(old, hist["date"].max().date())
+    pairs, rels = evidence.fit(pd.concat([hist, live], ignore_index=True))
+    pairs.to_csv(d / "pair_evidence.csv", index=False)
+    rels.to_csv(d / "relation_evidence.csv", index=False)
+
+    # 3. new shocks -> alerts with the refreshed evidence
     nodes = set(have)
     a = alerts.make_alerts(
         shocks[["date", "src", "sar"]], llm_directed(cfg, u, nodes), pairs, rels, nodes, u, "live"
     )
     a["date"] = pd.to_datetime(a["date"]).dt.strftime("%Y-%m-%d")
-    log = alerts.merge_log(read_log(cfg, u), a)
-    log = alerts.score(log, mm["sar"].abs(), tuple(mcfg["score_window"]))
+    log = alerts.merge_log(old, a)
+    seen = set() if old is None else set(map(tuple, old[alerts.KEY].astype(str).to_numpy()))
+    new = a[[tuple(k) not in seen for k in a[alerts.KEY].astype(str).to_numpy()]]
     log.to_csv(log_path(cfg, u), index=False)
+
+    # 4. context: headlines for newly seen shocks
+    npath = Path(mcfg["app_dir"]) / f"news_{u}.csv"
+    old_news = pd.read_csv(npath) if npath.exists() else None
+    have_news = (
+        set()
+        if old_news is None
+        else set(zip(old_news["date"].astype(str), old_news["src"], strict=True))
+    )
+    recent_live = log[(log["source"] == "live") & (log["date"] >= str(recent[0].date()))]
+    want = pd.concat([new[["date", "src"]], recent_live[["date", "src"]]]).drop_duplicates()
+    want = want[[(d_, s_) not in have_news for d_, s_ in want.itertuples(index=False)]]
+    fresh = (
+        news.fetch(want, firms.set_index("ticker")["name"].to_dict())
+        if len(want)
+        else pd.DataFrame(columns=news.COLS)
+    )
+    all_news = news.merge(old_news, fresh)
+    all_news.to_csv(npath, index=False)
+
     status = {
         "last_trading_day": str(mm["sar"].index[-1].date()),
         "market_wide_day": bool(mday[-1]),
         "shocks_in_window": int(len(shocks)),
-        "new_alerts": int(len(a)),
+        "new_alerts": int(len(new)),
+        "live_alerts_in_evidence": int(len(live)),
         "scanned_at": date.today().isoformat(),
     }
     (d / "scan_status.json").write_text(json.dumps(status, indent=1))
     print(f"[{u}] scan {status}")
+    names = firms.set_index("ticker")["name"].to_dict()
+    return new, all_news, names
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Ripple Exposure Monitor")
     p.add_argument("step", choices=["build", "backfill", "scan"])
     p.add_argument("--config", default="configs/prototype.yaml")
+    p.add_argument("--notify", action="store_true", help="scan: send the Telegram/email digest")
+    p.add_argument("--dry-run", action="store_true", help="scan: print the digest, send nothing")
     a = p.parse_args(argv)
     with open(a.config) as f:
         cfg = yaml.safe_load(f)
@@ -130,9 +172,17 @@ def main(argv=None) -> int:
         ev = pd.concat([build(cfg, fcfg, u) for u in cfg["universes"]], ignore_index=True)
         ev.to_csv(Path(cfg["study"]["results_dir"]) / "p4_evidence_eval.csv", index=False)
         print(ev.round(3).to_string(index=False))
-    else:
+    elif a.step == "backfill":
         for u in cfg["universes"]:
-            {"backfill": backfill, "scan": scan}[a.step](cfg, fcfg, u)
+            backfill(cfg, fcfg, u)
+    else:
+        res = [scan(cfg, fcfg, u) for u in cfg["universes"]]
+        if a.notify or a.dry_run:
+            new = pd.concat([r[0] for r in res], ignore_index=True)
+            nws = pd.concat([r[1] for r in res], ignore_index=True)
+            names = {k: v for r in res for k, v in r[2].items()}
+            for line in notify.deliver(new, nws, names, dry_run=a.dry_run):
+                print(line)
     return 0
 
 

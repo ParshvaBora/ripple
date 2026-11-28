@@ -40,12 +40,14 @@ def load(u: str, app_dir="app_data", graph_dir="graph") -> dict:
     links["expected_pct"] = 100 * links["shrunk"].fillna(links["prior"]) / links["base_abs_sar"]
     status = d / "scan_status.json"
     alerts_path = Path(app_dir) / f"alerts_{u}.csv"
+    news_path = Path(app_dir) / f"news_{u}.csv"
     return {
         "firms": pd.read_csv(d / "firms.csv").set_index("ticker"),
         "links": links,
         "relations": rels,
         "events": pd.read_csv(d / "events.csv", parse_dates=["date"]),
         "alerts": pd.read_csv(alerts_path) if alerts_path.exists() else pd.DataFrame(),
+        "news": pd.read_csv(news_path) if news_path.exists() else pd.DataFrame(),
         "status": json.loads(status.read_text()) if status.exists() else {},
         "ar_path": d / "ar.parquet",
     }

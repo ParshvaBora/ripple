@@ -116,6 +116,17 @@ if page == "Today's shocks":
         a = recent[(recent["date"] == dt) & (recent["src"] == src)].sort_values(
             "expected_pct", ascending=False
         )
+        nw = d["news"]
+        nw = nw[(nw["date"].astype(str) == dt) & (nw["src"] == src)] if len(nw) else nw
+        st.subheader(f"Why did {name(d, src)} move?")
+        if nw.empty:
+            st.caption(
+                "No headline naming this firm was found (headlines are collected for "
+                "live shocks only)."
+            )
+        for r in nw.itertuples():
+            when = "" if r.in_window else " · latest story, not dated to the shock"
+            st.markdown(f"- [{r.title}]({r.url}) — {r.publisher}, {r.published} UTC{when}")
         st.subheader(f"{name(d, src)}: {len(a)} linked firms")
         st.caption(
             "Expected movement = how much more than usual the linked firm has tended to "

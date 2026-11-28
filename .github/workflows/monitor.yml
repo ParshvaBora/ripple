@@ -23,8 +23,19 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install dependencies (locked)
         run: uv sync --locked
-      - name: Scan
-        run: make scan
+      - name: Scan, refit evidence, fetch headlines, send digest
+        run: uv run python -m ripple.monitor scan --notify
+        env:
+          # Optional repository secrets (Settings > Secrets and variables > Actions).
+          # A channel whose secrets are missing is skipped.
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          RIPPLE_WATCHLIST: ${{ vars.RIPPLE_WATCHLIST }}
       - name: Commit alert log
         run: |
           git config user.name "ripple-scan[bot]"

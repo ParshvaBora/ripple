@@ -323,3 +323,30 @@ second, separately labelled test, not a re-analysis of the first).
   used. arXiv:2606.29290 (supply-chain propagation of text signals) was withdrawn by
   its author and is no longer cited. Huang et al. (2026) is described from its abstract
   (LLM filters edges of a 10-K-embedding network), not more specifically.
+
+## Monitor v2 - daily refit, headlines, delivery; coverage analysis
+
+- **Evidence refit runs daily inside the scan** (was manual). Order each weekday: score
+  alerts whose 5-day window has passed -> refit per-link evidence on the build history
+  (`app_data/{u}/link_history.parquet`) plus every scored *live* alert -> detect new
+  shocks -> alert with the refreshed evidence. Simulated alerts are never added (they
+  are already in the history), and live alerts dated on or before the last history date
+  are skipped, so nothing is counted twice. Refit costs seconds.
+- **Refit speed is not alert speed.** Alerts go out the same evening as the shock either
+  way; the refit only changes how much weight each link's own record gets. A link's
+  outcome is known 5 trading days after a shock, so daily is the most frequent refit
+  that can add information.
+- **Headlines** for each new live shock come from Yahoo Finance via yfinance (free, no
+  key, ~10 most recent stories per ticker). Only stories that name the firm or its
+  ticker are kept; up to 3 dated from the day before to two days after the shock, else
+  the latest one, flagged as not dated to the shock. Indian coverage is thin (often
+  earnings-call summaries); a second source (e.g. Google News RSS) is a possible addition.
+- **Delivery**: a digest of new shocks (headline + top 5 linked firms by expected extra
+  movement + disclaimer) to Telegram (Bot API) and/or email (SMTP, TLS), configured only
+  by environment variables / repository secrets; missing settings skip that channel;
+  nothing is sent on days with no new shocks. Optional `RIPPLE_WATCHLIST` limits it to
+  shocks touching listed tickers (the portfolio-adaptive version comes later).
+- **Coverage analysis** (`python -m ripple.study.niche`, `results/prototype/niche_*.csv`)
+  is exploratory, not pre-registered: splits by liquidity tercile (Phase 1 median traded
+  value) of the linked and the shocked firm, by sector, and the day-by-day decay of the
+  excess movement. Used to choose where to extend coverage, not as evidence on its own.

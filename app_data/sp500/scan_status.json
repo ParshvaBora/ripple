@@ -2,6 +2,7 @@
  "last_trading_day": "2026-11-27",
  "market_wide_day": true,
  "shocks_in_window": 2,
- "new_alerts": 17,
- "scanned_at": "2026-11-28"
+ "new_alerts": 0,
+ "live_alerts_in_evidence": 0,
+ "scanned_at": "2026-11-29"
 }

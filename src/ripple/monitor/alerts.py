@@ -70,19 +70,50 @@ def excess(abs_sar: pd.DataFrame, date, ticker: str, h=(1, 5)) -> float:
     return float(post.mean() - base.mean())
 
 
-def score(alerts: pd.DataFrame, abs_sar: pd.DataFrame, h=(1, 5)) -> pd.DataFrame:
-    """Fill outcomes for alerts whose window has fully passed in `abs_sar`."""
+def score(alerts: pd.DataFrame, abs_sar: pd.DataFrame, h=(1, 5), ar=None) -> pd.DataFrame:
+    """Fill outcomes for alerts whose window has fully passed in `abs_sar`. With `ar`
+    (abnormal returns), also record whether the linked firm's CAR over `h` had the
+    shock's sign, and its baseline |SAR| - the inputs the daily evidence refit needs."""
     a = alerts.copy()
+    for c in ("same_dir", "base_abs"):
+        if c not in a:
+            a[c] = np.nan
     todo = ~a["scored"].astype(bool)
     for i in a.index[todo]:
         d = pd.Timestamp(a.at[i, "date"])
-        r = excess(abs_sar, d, a.at[i, "peer"], h)
+        p = a.at[i, "peer"]
+        r = excess(abs_sar, d, p, h)
         if np.isnan(r):
             continue
         a.at[i, "realised_excess"] = r
         a.at[i, "control_excess"] = excess(abs_sar, d, a.at[i, "control"], h)
+        t = abs_sar.index.get_loc(d)
+        a.at[i, "base_abs"] = float(abs_sar[p].iloc[t + BASE[0] : t + BASE[1] + 1].mean())
+        if ar is not None and p in ar:
+            car = ar[p].iloc[t + h[0] : t + h[1] + 1].sum()
+            a.at[i, "same_dir"] = float(car * np.sign(a.at[i, "sar"]) > 0)
         a.at[i, "scored"] = True
     return a
+
+
+def live_history(log: pd.DataFrame, after) -> pd.DataFrame:
+    """Scored live alerts as evidence rows (same columns as the build's history), for
+    shocks after the last date already in the history (no double counting)."""
+    if log is None or log.empty or "same_dir" not in log:
+        return pd.DataFrame()
+    m = (log["source"] == "live") & log["scored"].astype(bool) & (log["date"] > str(after))
+    s = log[m].dropna(subset=["realised_excess", "same_dir", "base_abs"])
+    return pd.DataFrame(
+        {
+            "date": pd.to_datetime(s["date"]),
+            "src": s["src"],
+            "peer": s["peer"],
+            "relation": s["relation"],
+            "x": s["realised_excess"],
+            "base_abs": s["base_abs"],
+            "same_dir": s["same_dir"],
+        }
+    )
 
 
 def merge_log(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:

@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan app
+.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -54,7 +54,11 @@ app-data:
 	uv run python -m ripple.monitor backfill
 
 scan:
-	uv run python -m ripple.monitor scan
+	uv run $(ENV) python -m ripple.monitor scan
+
+# Scan and send the Telegram/email digest (settings from .env or Actions secrets).
+notify:
+	uv run $(ENV) python -m ripple.monitor scan --notify
 
 app:
 	uv run streamlit run app/ripple_app.py

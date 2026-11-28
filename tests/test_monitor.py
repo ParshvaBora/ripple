@@ -137,3 +137,85 @@ def test_merge_log_keeps_existing_outcomes_and_scorecard_sign():
     assert len(log) == 2 and log.loc[log["peer"] == "B", "realised_excess"].iloc[0] == 0.4
     sc = appdata.scorecard(log).iloc[0]
     assert sc["diff"] == pytest.approx(0.25) and sc["share_beat_control"] == 1.0
+
+
+def test_news_keeps_only_headlines_that_name_the_firm():
+    from ripple.monitor import news
+
+    items = [
+        {
+            "content": {
+                "title": "Nvidia stock rises on dip-buying",
+                "pubDate": "2026-11-20T10:00:00Z",
+            }
+        },
+        {
+            "content": {
+                "title": "Apollo Hospitals Q1 results beat",
+                "pubDate": "2026-11-20T09:00:00Z",
+                "provider": {"displayName": "X"},
+                "canonicalUrl": {"url": "u"},
+            }
+        },
+        {"content": {"title": "HPQ explodes after earnings", "pubDate": "2026-11-26T06:00:00Z"}},
+    ]
+    p = news.pick(
+        items, "2026-11-20", "APOLLOHOSP.NS", ["Apollo Hospitals Enterprise", "Apollo Hospitals"]
+    )
+    assert list(p["title"]) == ["Apollo Hospitals Q1 results beat"] and bool(p["in_window"].iloc[0])
+    q = news.pick(items, "2026-11-25", "HPQ", ["HP Inc."])
+    assert list(q["title"]) == ["HPQ explodes after earnings"]
+    assert news.pick(items, "2026-11-25", "MSFT", ["Microsoft"]).empty
+
+
+def test_digest_and_watchlist_filter(monkeypatch):
+    from ripple.monitor import notify
+
+    new = pd.DataFrame(
+        {
+            "universe": "sp500",
+            "date": "2026-11-25",
+            "src": ["HPQ", "HPQ", "BG"],
+            "peer": ["DELL", "HPE", "ADM"],
+            "sar": [4.0, 4.0, 3.1],
+            "relation": ["competitor", "peer", "competitor"],
+            "expected_pct": [15.0, 12.0, 22.0],
+        }
+    )
+    text = notify.digest(new, pd.DataFrame(), {"HPQ": "HP Inc.", "DELL": "Dell"})
+    assert (
+        "HPQ" in text
+        and "DELL Dell: competitor, +15% movement" in text
+        and "not investment" in text
+    )
+    monkeypatch.setenv("RIPPLE_WATCHLIST", "dell")
+    assert set(notify.select(new, notify.watchlist())["src"]) == {"HPQ"}
+    assert notify.digest(new.iloc[0:0], pd.DataFrame(), {}) is None
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    assert notify.send_telegram("x") == "telegram: not configured"
+
+
+def test_scored_live_alerts_feed_the_daily_refit():
+    idx = pd.bdate_range("2026-01-01", periods=100)
+    abs_sar = pd.DataFrame(1.0, index=idx, columns=list("ABC"))
+    ar = pd.DataFrame(0.001, index=idx, columns=list("ABC"))
+    log = pd.DataFrame(
+        {
+            "universe": "u",
+            "source": ["live", "simulated"],
+            "date": [str(idx[70].date())] * 2,
+            "src": "A",
+            "peer": "B",
+            "sar": 3.2,
+            "relation": "peer",
+            "control": "C",
+            "realised_excess": np.nan,
+            "control_excess": np.nan,
+            "scored": False,
+        }
+    )
+    s = alerts.score(log, abs_sar, ar=ar)
+    assert (s["same_dir"] == 1.0).all() and (s["base_abs"] == 1.0).all()
+    h = alerts.live_history(s, after="2026-01-01")
+    assert len(h) == 1 and h["x"].iloc[0] == pytest.approx(0.0)  # simulated rows excluded
+    assert alerts.live_history(s, after=str(idx[70].date())).empty  # already in history
