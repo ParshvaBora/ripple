@@ -357,3 +357,33 @@ second, separately labelled test, not a re-analysis of the first).
   dated to the shock. Stock-quote pages are dropped. On the first live week, Indian
   shocks with a story dated to the shock went from 2 of 6 (Yahoo) to 6 of 6. Short
   tickers can still match unrelated stories (e.g. "DLF"); each headline shows its source.
+
+## Volatility trade in Indian stock options - pre-registered (committed before any run)
+
+Question: is the extra movement of linked firms after a shock (volatility test, passed)
+*already priced* in their options? If not, buying their volatility is an arbitrage.
+
+- **Data:** NSE F&O daily bhavcopy (free; UDiFF format, older format as fallback),
+  stock options only (`STO` / `OPTSTK`). Cached under `data/` (git-ignored).
+- **Events:** Nifty 200, same 3σ shocks and LLM graph as P2, dated 2019-01-01 onward.
+  Rows: (event, LLM-linked firm) where the linked firm has listed stock options.
+- **Contract:** for each firm, the nearest expiry falling after day 5; the at-the-money
+  strike = the strike where call and put closing prices are closest, among strikes
+  where both traded (volume > 0) on the entry day.
+- **Timing:** the scan detects a shock after the day-0 close, so entry is the **day-1
+  close** (primary) and exit the **day-5 close**. Exit uses the close if the option traded
+  that day, else NSE's settlement price (flagged). Secondary: entry at the day-1 open.
+- **Straddle return** = (call + put at exit) / (call + put at entry) - 1.
+- **Control:** for each row, a deterministic random firm with options and *no* LLM link
+  to the shocked firm, same days, same contract rules.
+- **Costs:** 2% of premium per side per straddle (4% round trip each); sensitivity at
+  1% and 3%.
+- **Primary test:** relative-value trade - long the linked firm's straddle, short the
+  control's - net return = r_linked - r_control - 2 x round-trip cost. Mean over rows,
+  SE clustered by event date. **Pass:** mean > 0, one-sided p < 0.05.
+- **Secondary (reported either way):** the same without costs (is volatility
+  mispriced at all?); the long linked straddle alone, net; change in at-the-money
+  implied volatility (Black-Scholes, r = 6.5%) from day -1 to day 1, linked vs control
+  (did the options market already react?); entry at the day-1 open.
+- **If it fails** and no pre-stated variant fixes it, the next step is Direction A
+  (Indian mid/small caps, next-day-open entry, costs).
