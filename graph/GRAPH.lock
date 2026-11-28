@@ -19,15 +19,19 @@
     "top_k_embedding": 10,
     "top_k_sector": 5
   },
-  "created": "2026-11-25",
+  "created": "2026-11-29",
   "files": {
     "candidates_nifty200.csv": "fe91558ec8755e997515773bab974ba94c79ef082afb3027bc26bebc5f7b3ba8",
+    "candidates_niftyext.csv": "e909417c4edb94d8fa4eacb08a29819caaafd04f08c7dd8482633ab942d968a5",
     "candidates_sp500.csv": "874351ad9ec648e6d31ccf6fd64ca89a415fed164d5c0e76a9295491162de0c6",
     "company_text_nifty200.csv": "f1e8b320c931e6a54a282fcb13c6bbf05e07d86f45e6b728c52324d2d36a0f64",
+    "company_text_niftyext.csv": "68e0256ea9a6e55566a764803b997a2482fab4c48d521990fd374d671f8419d0",
     "company_text_sp500.csv": "a5b97b958159d41f9ef72a5dfe7a1b58d36fba3b53fe516bf66ed982e4c75211",
     "labels_nifty200.jsonl": "b084f36e2ae7d3eeadcffeefa5f2702a2a3344c9a70b6fce12e8d476c70db326",
+    "labels_niftyext.jsonl": "1b55631030baf38a35b64a095e27a55a0f5334d047c162424ff73318e0d3a72a",
     "labels_sp500.jsonl": "053a54e66e1a326f61227190b76f745ad445a293ac02789b3478fc48fa3cb737",
     "llm_graph_nifty200.csv": "d9cf1ad768c6dd96b0f46693beeadf063a4dd0c31fbc5d0823d90056aa7483ec",
+    "llm_graph_niftyext.csv": "e62acf5e9a1485f23a44c62c17d0e3a62e3126d35def77ef2e7adbd83fbef979",
     "llm_graph_sp500.csv": "72c0cf84609802ad8683e4b23de8c5f3212c6a62666a1c11c15416c31ec7e3ac"
   },
   "prompt_version": "b4275f7d6b3b"
