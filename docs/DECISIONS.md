@@ -387,3 +387,13 @@ Question: is the extra movement of linked firms after a shock (volatility test, 
   (did the options market already react?); entry at the day-1 open.
 - **If it fails** and no pre-stated variant fixes it, the next step is Direction A
   (Indian mid/small caps, next-day-open entry, costs).
+- **Result (ran once, as registered): FAIL.** 2,391 Nifty shocks since 2019, 15,361
+  linked-firm rows (`results/prototype/options_summary.csv`, `options_trades.csv`). Gross of
+  costs, linked straddles return the same as random-control straddles over days 1-5
+  (difference -0.16%, t = -0.4); net of costs the relative-value trade loses (-8.2% at 2%
+  per side). The day-1-open variant does not help (-0.58%, t = -1.5). The reason: the
+  options market reprices immediately - at-the-money implied volatility of linked firms
+  rises from day -1 to day 1 (+0.38 vol points, t = 4.2) more than for controls (+0.15).
+  Long straddles lose about 2.9% gross over four days either way (the usual volatility
+  risk premium), which is not specific to our signal. Note the sample is F&O stocks,
+  i.e. the larger, more liquid Indian names. Decision: move to Direction A.
