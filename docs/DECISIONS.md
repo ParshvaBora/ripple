@@ -442,3 +442,27 @@ predicted direction (+39 bps over days 1-5). This tests it on **new firms** and 
     small-cap costs.
   Not pre-registered, so only ideas for a future registered test: larger shocks only,
   high-confidence or competitor links, hedging with a small-cap index instead of Nifty 50.
+
+## Chain reactions (multi-hop propagation) - pre-registered (committed before any run)
+
+Question: does a shock travel *along* the graph (event -> firm 1 -> firm 2 -> firm 3), and
+can watching the first hop react tell us, live, which firms are next? A graph that only
+lists neighbours is "one prompt away"; propagation with a delay would not be.
+
+- **Graph and events:** the frozen LLM graph (linked pairs, undirected) and the same 3σ
+  shocks as P2, from 2017. Primary: S&P 500; secondary: Nifty 200.
+- **Hops:** for each shock, firms at graph distance 1, 2 and 3 from the shocked firm;
+  **control** = firms with no path of length <= 3, same days.
+- **Measure:** excess |SAR| (|SAR| on the day minus the firm's own mean over days -60..-11),
+  per day 0..10, averaged within each hop set per event; SEs clustered by event date.
+- **Test 1 - does it propagate? (primary):** hop-2 minus control, excess |SAR| averaged
+  over days 1-5. **Pass:** > 0, one-sided p < 0.05.
+- **Test 2 - is it usable live? (primary for usefulness):** for hop-2 firms, compare those
+  whose hop-1 link reacted (|SAR| >= 2 on day 0 or 1) with those whose hop-1 links did not,
+  within the same event; outcome = excess |SAR| over days 2-5 (after the hop-1 reaction is
+  observable). **Pass:** within-event difference > 0, one-sided p < 0.05. Direction: hop-2
+  signed abnormal return over days 2-5 in the direction of the hop-1 reaction (secondary).
+- **Secondary:** hop-1 and hop-3 vs control; day-by-day profiles (does the peak arrive
+  later at hop 2 than hop 1?).
+- **Known confound:** firms near reacting firms often share a sector, so a sector-wide
+  move can look like a chain. The within-event comparison reduces but does not remove it.
