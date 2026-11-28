@@ -1,0 +1,370 @@
+"""Ripple Exposure Monitor - `make app` (streamlit run app/ripple_app.py).
+
+Reads only committed files (graph/, app_data/, results/prototype/). Analytics only,
+not investment advice.
+"""
+
+from pathlib import Path
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+import streamlit.components.v1 as components
+from pyvis.network import Network
+
+from ripple.monitor import appdata
+
+ROOT = Path(__file__).resolve().parents[1]
+RES = ROOT / "results" / "prototype"
+DISCLAIMER = (
+    "Analytics only, not investment advice. Ripple shows which firms are linked and how "
+    "linked firms have behaved after past shocks. It does not predict price direction."
+)
+st.set_page_config(page_title="Ripple Exposure Monitor", layout="wide")
+
+
+@st.cache_data
+def load(u: str) -> dict:
+    d = appdata.load(u, ROOT / "app_data", ROOT / "graph")
+    d.pop("ar_path")
+    return d
+
+
+@st.cache_data
+def load_ar(u: str) -> pd.DataFrame:
+    return pd.read_parquet(ROOT / "app_data" / u / "ar.parquet")
+
+
+def name(d, t) -> str:
+    return d["firms"]["name"].get(t, t)
+
+
+def pct(x) -> str:
+    return "n/a" if pd.isna(x) else f"{x:+.1f}%"
+
+
+# ---------------- sidebar ----------------
+u = st.sidebar.selectbox(
+    "Market",
+    ["sp500", "nifty200"],
+    format_func={"sp500": "S&P 500 (US)", "nifty200": "Nifty 200 (India)"}.get,
+)
+page = st.sidebar.radio(
+    "Page",
+    [
+        "Today's shocks",
+        "Ripple map",
+        "My portfolio",
+        "Event replay",
+        "Scorecard",
+        "Evidence & method",
+    ],
+)
+d = load(u)
+s = d["status"]
+if s:
+    st.sidebar.caption(
+        f"Last scan: {s['scanned_at']} · data to {s['last_trading_day']} · "
+        f"{s['shocks_in_window']} shocks in the last 5 trading days"
+    )
+st.sidebar.info(DISCLAIMER)
+alerts = d["alerts"]
+
+
+def shock_table(a: pd.DataFrame) -> pd.DataFrame:
+    t = a.groupby(["date", "src"]).agg(sar=("sar", "first"), links=("peer", "size")).reset_index()
+    t["firm"] = [name(d, x) for x in t["src"]]
+    t["move"] = ["up" if x > 0 else "down" for x in t["sar"]]
+    t["size (σ)"] = t["sar"].abs().round(1)
+    return t.sort_values(["date", "size (σ)"], ascending=[False, False])
+
+
+def alert_view(a: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "linked firm": [f"{p} · {name(d, p)}" for p in a["peer"]],
+            "relation": a["relation"],
+            "expected movement vs normal": [pct(x) for x in a["expected_pct"]],
+            "past shocks seen": a["n_history"],
+            "why linked (LLM)": a["reason"],
+        }
+    )
+
+
+# ---------------- pages ----------------
+if page == "Today's shocks":
+    st.title("Today's shocks")
+    live = alerts[alerts["source"] == "live"] if not alerts.empty else alerts
+    if live.empty:
+        st.warning("No live alerts yet. Showing the most recent simulated alerts.")
+        live = alerts
+    last = live["date"].max()
+    recent = live[live["date"] >= sorted(live["date"].unique())[-min(5, live["date"].nunique())]]
+    st.caption(
+        "A shock is a move of at least 3 standard deviations beyond what the market explains, "
+        "on a day that was not market-wide. Most recent shock day: " + str(last)
+    )
+    t = shock_table(recent)
+    st.dataframe(
+        t[["date", "src", "firm", "move", "size (σ)", "links"]],
+        hide_index=True,
+        use_container_width=True,
+    )
+    pick = st.selectbox("Show linked firms for", [f"{r.date} · {r.src}" for r in t.itertuples()])
+    if pick:
+        dt, src = pick.split(" · ")
+        a = recent[(recent["date"] == dt) & (recent["src"] == src)].sort_values(
+            "expected_pct", ascending=False
+        )
+        st.subheader(f"{name(d, src)}: {len(a)} linked firms")
+        st.caption(
+            "Expected movement = how much more than usual the linked firm has tended to "
+            "move (either way) in the 5 days after shocks like this. Direction is not "
+            "predictable."
+        )
+        st.dataframe(alert_view(a), hide_index=True, use_container_width=True)
+
+elif page == "Ripple map":
+    st.title("Ripple map")
+    firms = sorted(d["links"]["src"].unique())
+    default = alerts["src"].iloc[-1] if not alerts.empty else firms[0]
+    f = st.selectbox(
+        "Company",
+        firms,
+        index=firms.index(default) if default in firms else 0,
+        format_func=lambda t: f"{t} · {name(d, t)}",
+    )
+    lk = d["links"][d["links"]["src"] == f].sort_values("expected_pct", ascending=False)
+    net = Network(height="520px", width="100%", bgcolor="#ffffff", font_color="#0b0b0b")
+    net.add_node(f, label=f, title=name(d, f), color="#0b0b0b", size=28)
+    width = {"low": 1, "medium": 3, "high": 6}
+    for r in lk.itertuples():
+        col = appdata.RELATION_COLOR.get(r.relation, "#8a8985")
+        tip = (
+            f"{name(d, r.peer)}\n{r.relation} ({r.confidence} confidence)\n"
+            f"expected movement vs normal: {pct(r.expected_pct)}\n{r.reason}"
+        )
+        net.add_node(r.peer, label=r.peer, title=tip, color=col, size=14)
+        net.add_edge(f, r.peer, color=col, width=width.get(r.confidence, 2), title=r.relation)
+    components.html(net.generate_html(), height=540)
+    st.caption(
+        "Colour = relation (blue peer, orange competitor, green supply chain, yellow "
+        "complementary, pink substitute); line width = LLM confidence. Hover a node."
+    )
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "linked firm": [f"{p} · {name(d, p)}" for p in lk["peer"]],
+                "relation": lk["relation"],
+                "confidence": lk["confidence"],
+                "expected movement vs normal": [pct(x) for x in lk["expected_pct"]],
+                "past shocks seen": lk["n"].fillna(0).astype(int),
+                "why linked (LLM)": lk["reason"],
+            }
+        ),
+        hide_index=True,
+        use_container_width=True,
+    )
+
+elif page == "My portfolio":
+    st.title("My portfolio")
+    example = ", ".join(d["links"]["src"].drop_duplicates().head(6))
+    raw = st.text_area("Your tickers (comma or space separated)", example)
+    holdings = [x.strip().upper() for x in raw.replace(",", " ").split() if x.strip()]
+    if u == "nifty200":
+        holdings = [h if h.endswith(".NS") else h + ".NS" for h in holdings]
+    unknown = [h for h in holdings if h not in d["firms"].index]
+    if unknown:
+        st.caption("Not in this universe: " + ", ".join(unknown))
+    dates = sorted(alerts["date"].unique()) if not alerts.empty else []
+    n = st.slider("Look back (shock days)", 1, 20, 5)
+    since = dates[-n] if len(dates) >= n else (dates[0] if dates else "")
+    ex = appdata.exposure(alerts, holdings, since)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Holdings tracked", len(holdings) - len(unknown))
+    c2.metric(
+        "Holdings linked to a recent shock", ex.loc[ex["role"] != "was shocked", "peer"].nunique()
+    )
+    c3.metric("Holdings shocked themselves", ex.loc[ex["role"] == "was shocked", "src"].nunique())
+    if ex.empty:
+        st.success("None of your holdings is linked to a shock in this window.")
+    else:
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "date": ex["date"],
+                    "source": ex["source"],
+                    "shocked firm": [f"{x} · {name(d, x)}" for x in ex["src"]],
+                    "your exposure": ex["role"],
+                    "linked firm": [f"{x} · {name(d, x)}" for x in ex["peer"]],
+                    "relation": ex["relation"],
+                    "expected movement vs normal": [pct(x) for x in ex["expected_pct"]],
+                    "why linked (LLM)": ex["reason"],
+                }
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+elif page == "Event replay":
+    st.title("Event replay")
+    ev = d["events"]
+    f = st.selectbox(
+        "Company", sorted(ev["ticker"].unique()), format_func=lambda t: f"{t} · {name(d, t)}"
+    )
+    e = ev[ev["ticker"] == f].sort_values("date", ascending=False)
+    when = st.selectbox(
+        "Shock",
+        e["date"].dt.strftime("%Y-%m-%d"),
+        format_func=lambda x: (
+            f"{x}  ({e.set_index(e['date'].dt.strftime('%Y-%m-%d')).at[x, 'sar']:+.1f}σ)"
+        ),
+    )
+    sar = float(e.set_index(e["date"].dt.strftime("%Y-%m-%d")).at[when, "sar"])
+    peers = d["links"].loc[d["links"]["src"] == f, "peer"].tolist()
+    w = appdata.replay(load_ar(u), f, when, peers, 1.0 if sar > 0 else -1.0)
+    w["group"] = ["shocked firm" if t == f else "linked firm" for t in w["ticker"]]
+    mean = w[w["group"] == "linked firm"].groupby("day", as_index=False)["cum_signed_ar_pct"].mean()
+    base = (
+        alt.Chart(w[w["group"] == "linked firm"])
+        .mark_line(strokeWidth=1, opacity=0.35, color="#8a8985")
+        .encode(
+            x=alt.X("day:Q", title="trading days after the shock"),
+            y=alt.Y(
+                "cum_signed_ar_pct:Q", title="cumulative abnormal return in shock direction (%)"
+            ),
+            detail="ticker:N",
+            tooltip=["ticker", "day", alt.Tooltip("cum_signed_ar_pct", format=".2f")],
+        )
+    )
+    avg = (
+        alt.Chart(mean)
+        .mark_line(strokeWidth=3, color="#2a78d6")
+        .encode(
+            x="day:Q",
+            y="cum_signed_ar_pct:Q",
+            tooltip=[
+                "day",
+                alt.Tooltip("cum_signed_ar_pct", title="linked-firm average", format=".2f"),
+            ],
+        )
+    )
+    rule = alt.Chart(pd.DataFrame({"day": [0]})).mark_rule(color="#52514e").encode(x="day:Q")
+    st.altair_chart(base + avg + rule, use_container_width=True)
+    st.caption(
+        f"Grey lines: each of {len(peers)} linked firms. Blue: their average. Day 0: "
+        f"{name(d, f)} moved {sar:+.1f}σ. Values are relative to day -1."
+    )
+
+elif page == "Scorecard":
+    st.title("Scorecard: are the alerts right?")
+    st.caption(
+        "Every alert is scored 5 trading days later: did the linked firm move more than "
+        "usual? Each alert is compared with a random unlinked firm on the same days. "
+        "'simulated' = alerts replayed from 2026-07-01 using only evidence available "
+        "before that date (after the LLM's training cutoff); 'live' = the daily scan."
+    )
+    sc = appdata.scorecard(alerts)
+    if sc.empty:
+        st.info("No scored alerts yet.")
+    else:
+        view = sc.assign(
+            **{
+                "difference (95% CI)": [
+                    f"{r.diff:+.3f} ({r.diff - 1.96 * r.diff_se:+.3f} to "
+                    f"{r.diff + 1.96 * r.diff_se:+.3f})"
+                    for r in sc.itertuples()
+                ]
+            }
+        )
+        st.dataframe(
+            view[
+                [
+                    "source",
+                    "n_alerts",
+                    "n_shock_days",
+                    "alerted_excess",
+                    "control_excess",
+                    "difference (95% CI)",
+                    "share_beat_control",
+                ]
+            ].round(3),
+            hide_index=True,
+            use_container_width=True,
+        )
+        st.caption(
+            "Units: standard deviations of the firm's normal daily abnormal move. "
+            "A positive difference means alerted firms moved more than unlinked firms."
+        )
+    st.subheader("Does the evidence get sharper with more history?")
+    ev_path = RES / "p4_evidence_eval.csv"
+    if ev_path.exists():
+        e = pd.read_csv(ev_path)
+        e = e[e["universe"] == u]
+        long = e.melt(
+            id_vars="test_year",
+            value_vars=["skill_relation_pct", "skill_shrunk_pct"],
+            var_name="estimate",
+            value_name="skill",
+        )
+        long["estimate"] = long["estimate"].map(
+            {"skill_relation_pct": "relation-type average", "skill_shrunk_pct": "per-link, shrunk"}
+        )
+        ch = (
+            alt.Chart(long)
+            .mark_line(point=True, strokeWidth=2)
+            .encode(
+                x=alt.X("test_year:O", title="test year (fitted on all earlier years)"),
+                y=alt.Y("skill:Q", title="% lower error than the overall average"),
+                color=alt.Color("estimate:N", scale=alt.Scale(range=["#8a8985", "#2a78d6"])),
+                tooltip=["test_year", "estimate", alt.Tooltip("skill", format=".2f")],
+            )
+        )
+        zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#52514e").encode(y="y:Q")
+        st.altair_chart(ch + zero, use_container_width=True)
+        st.caption(
+            "Above zero = the link's own record helps predict its next reaction. "
+            "Per-link estimates are pulled toward their relation-type average until "
+            "enough past shocks accumulate (empirical-Bayes shrinkage)."
+        )
+    cal = appdata.calibration(alerts)
+    if not cal.empty:
+        st.subheader("Expected vs realised (by fifth of expected movement)")
+        st.dataframe(cal.round(3), hide_index=True, use_container_width=True)
+
+else:
+    st.title("Evidence & method")
+    r = pd.read_csv(RES / "results.csv")
+    r = r[(r["universe"] == u) & (r["sample"] == "all") & (r["horizon"] == "h5")]
+    v = pd.read_csv(RES / "vol_random_summary.csv").set_index("universe").loc[u]
+    m = pd.read_csv(RES / "p3_metrics.csv")
+    m = m[m["universe"] == u].set_index("model")
+    llm = r.set_index("graph").loc["LLM"]
+    st.markdown(f"""
+**What Ripple does.** An LLM read anonymised business descriptions of every pair of
+similar companies and labelled how they are linked (competitor, supply chain, peer, ...),
+with a one-line reason. The link map was frozen before any price data was examined.
+
+**Direction: not predictable.** After a 3σ shock, linked firms moved the same way
+{100 * llm["hit_rate"]:.1f}% of the time (50% = chance), average {llm["car_bps"]:+.1f} bps
+over 5 days. A learned model did no better (out-of-sample AUC
+{m.at["logistic", "auc"]:.3f} logistic, {m.at["lightgbm", "auc"]:.3f} LightGBM; 0.5 = chance).
+
+**Movement size: yes (pre-registered test, passed).** Linked firms' excess |abnormal
+return| over days 1-5 was {v["llm_mean"]:.3f}, against {v["random_lo"]:.3f} to
+{v["random_hi"]:.3f} for randomly shuffled links (permutation p = {v["p_value"]:.3f}).
+
+**How to use it.** As a risk map: which of your holdings are exposed to today's shocks,
+why, and how much extra movement that kind of link has historically brought. Not as a
+buy/sell signal.
+
+**Limitations.** Survivorship (today's index members only); Yahoo Finance data; business
+descriptions are from 2026 (look-ahead for older events); the LLM may recognise firms
+from product names; effects are small and averages hide large variation.
+""")
+    st.caption(
+        "All numbers above are read from results/prototype/, produced by `make study`, "
+        "`make volatility` and `make model`."
+    )
+
+st.caption(DISCLAIMER)

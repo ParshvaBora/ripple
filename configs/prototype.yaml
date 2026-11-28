@@ -1,0 +1,75 @@
+# Phase 2 prototype configuration. Phase 1 settings (statistic, thresholds, horizons)
+# are fixed in docs/DECISIONS.md; this file adds the LLM graph and the real study.
+
+seed: 42
+primary_universe: sp500
+
+# Universe = tickers that passed G1 in Phase 1 (committed Phase 1 outputs).
+universe_source:
+  coverage: results/feasibility/coverage_{universe}.csv
+  constituents: results/feasibility/constituents_{universe}.csv
+universes: [sp500, nifty200]
+
+graph:
+  dir: graph                        # committed: texts, candidates, labels, frozen graph, lock
+  max_description_chars: 2500       # descriptions are truncated to this length for the LLM
+
+  # Stage 1 - candidate pairs (after arXiv 2604.19476: cosine top-K, symmetrised),
+  # plus a same-sector shortlist as the spec asks (~15 candidates per firm).
+  embedding_model: sentence-transformers/all-mpnet-base-v2   # 768-d, as in the paper
+  top_k_embedding: 10
+  top_k_sector: 5
+
+  # Stage 2 - LLM labelling. Label set from arXiv 2604.19476; firms anonymised as
+  # "Firm A" / "Firm B" to limit recall of memorised ticker-specific knowledge.
+  llm:
+    provider: anthropic            # anthropic | ollama (qwen3:4b trial failed, see DECISIONS)
+    model: claude-haiku-5-5        # low-cost model meant for high-volume classification
+    effort: low
+    thinking: disabled             # plain classification; accepted on Haiku 5.5 at effort <= high
+    max_tokens: 1024
+    use_batch: true                # Message Batches API: 50% price, results within 24h
+    # Price per 1M tokens (USD, prompts <= 100K tokens), claude-api reference 2026-11.
+    price_input: 0.10
+    price_output: 0.50
+    max_usd: 3.00                  # hard cap per run: refuses to start / stops if exceeded
+    ollama_model: qwen3:4b         # Qwen3 (2025); 4B fits 8 GB RAM; thinking off
+    ollama_url: http://localhost:11434
+
+# P2 - real event study. Event rules, market model and horizons are reused unchanged
+# from the Phase 1 config; only the data window is extended (Phase 1 files untouched).
+study:
+  feasibility_config: configs/feasibility.yaml
+  start: "2015-01-01"
+  end: "2026-11-26"                # exclusive in yfinance: data runs to 2026-11-25
+  cache_dir: data/raw_prototype    # git-ignored, separate from the Phase 1 cache
+  results_dir: results/prototype   # committed outputs read by the report
+  test_start: "2017-01-01"         # first year with a prior-year co-movement graph
+  post_cutoff_start: "2026-07-01"  # LLM (Haiku 5.5) training data ends June 2026
+  comove_min_obs: 150              # min overlapping days for a prior-year AR correlation
+  n_random: 200                    # node-shuffled copies of the LLM graph (placebo)
+
+# P3 - learned model. Rows: every shortlist pair (linked + LLM-rejected) x source event.
+# Target: peer's CAR[1,5] has the same sign as the shock. Walk-forward by calendar year.
+model:
+  first_test_year: 2019            # train on 2017..Y-1, test on Y, for Y = 2019..2026
+  logistic_C: 1.0
+  n_boot: 200                      # AUC CI: bootstrap over event days
+  lightgbm:                        # fixed, conservative settings (no tuning on test years)
+    n_estimators: 300
+    learning_rate: 0.03
+    num_leaves: 15
+    min_child_samples: 200
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.8
+
+# P4 - Exposure Monitor with a learning loop. The app reads only committed files in
+# app_dir; the daily scan (GitHub Actions) refreshes them and appends to the alert log.
+monitor:
+  app_dir: app_data
+  first_eval_year: 2019            # walk-forward check of the pair evidence
+  history_days: 800                # calendar days of prices the daily scan downloads
+  recent_days: 5                   # trading days scanned for new shocks (catch-up)
+  backfill_start: "2026-07-01"     # simulated alerts after the LLM cutoff (labelled)
+  score_window: [1, 5]             # alert outcome: excess |SAR| on days 1-5

@@ -145,3 +145,179 @@ thresholds must be made, and logged here, before the relevant results are seen.
   primary universe (S&P 500). Fixed for Phase 2: the sign-balanced hit rate, 3σ events,
   CAR[1,5] as the primary horizon (CAR[1,20] secondary), date-clustered SEs, S&P 500
   primary and Nifty 200 secondary.
+
+## 2026-11-25: P1 LLM graph builder design
+
+- **Literature basis (2025+, per project guidance).** The two-stage design follows Huang,
+  Fan, Hu & Ye (2026), *Cross-Stock Predictability via LLM-Augmented Semantic Networks*,
+  arXiv 2604.19476:
+  - candidate edges by cosine top-K on text embeddings, symmetrised;
+  - an LLM classifies each pair into {competitor, supply_chain, complementary,
+    substitute, peer, unrelated};
+  - firm names are anonymised as Firm A / Firm B to limit recall of memorised,
+    ticker-specific knowledge.
+  Related 2025+ work: Zhou et al. (FinNLP 2025), zero-shot LLM extraction of stock
+  relationship graphs; InterCorpRel-LLM (arXiv 2510.09735); LLM firm-network
+  reconstruction (arXiv 2605.15842); point-in-time LLM economic graphs
+  (arXiv 2607.15640).
+- **Differences from the paper.**
+  - Text: yfinance business summaries (free and available for both markets) instead
+    of 10-K sections.
+  - Candidates: top-10 by embedding plus top-5 in the same sector (the spec asks for
+    about 15 per firm), rather than top-5 alone.
+  - Extra output fields required by our spec: direction, expected sign, confidence and
+    a one-line reason. The paper gives no label definitions, so ours are written in
+    `labeller.py`.
+- **Embedding model.** `sentence-transformers/all-mpnet-base-v2` (768-d, matching the
+  paper's dimension). Embeddings aren't committed; they are reproducible from the
+  committed texts.
+- **Same-firm pairs.** Pairs with near-identical descriptions (cosine ≥ 0.999: GOOG/GOOGL,
+  NWS/NWSA, FOX/FOXA) are excluded, because share classes of one firm co-move by
+  construction. Phase 2 baselines will drop the same pairs. (The Phase 1 PROXY graph
+  included them; Phase 1 is frozen and is not changed.)
+- **LLM.** Claude Opus 5.5, effort `low`, through the Message Batches API (50% price).
+  Structured JSON output is enforced by a JSON schema. Sampling parameters
+  (`temperature`) are not accepted by this model, so labels are not guaranteed to be
+  deterministic. Caching by pair and prompt-version hash makes the frozen labels the
+  single source of truth. Server-side refusal fallbacks can't be used in batches, so
+  refusals are recorded as `refused` and counted.
+- **Coverage.** 659 of 660 firms have a description (FISV has none and gets no links).
+  Candidate pairs: 3,580 for S&P 500 and 1,323 for Nifty 200.
+- **Known leak.** Masking removes firm names and tickers but not product names
+  (e.g. "GeForce"), so the LLM can sometimes still identify a firm. This is the same
+  limitation as the paper, and the post-cutoff split in P2 is the check for it.
+- **LLM provider switched to local Ollama** (user choice: no paid API). Model `qwen3:4b`
+  (Qwen3, 2025), the largest recent open model that runs comfortably on the 8 GB M2 used
+  here; thinking mode is off and output is constrained to the same JSON schema, at
+  temperature 0. A 4B model is weaker than a frontier model, so the 50-pair trial is
+  checked by hand before the full run. The Anthropic path stays in the code, unused.
+- **Ollama trial result (qwen3:4b, 50 S&P pairs, 4 min).** Not usable as-is. Reasons
+  often contradicted the label (e.g. AAPL–AVGO: reason says "supplier-customer", label
+  `competitor`); expected_sign was 0 for 49/50 and confidence `high` for 48/50. A second
+  trial with `reason` placed first in the schema was worse: the model copied the prompt's
+  instruction text into `reason` for 40/50 pairs. That change was reverted. Trial rows
+  are in `graph/labels_sp500.jsonl`; a different model or prompt gets a new version hash,
+  so they are ignored automatically.
+- **LLM: Claude Haiku 5.5 via the API, with a hard spend cap** (replaces Opus 5.5 and
+  the failed local qwen3:4b). Free options were checked (Nov 2026): Gemini's free tier
+  and Groq's allow too few requests or tokens per day for 4,903 pairs (weeks of runs),
+  and a Google AI Pro subscription does not include API quota. Haiku 5.5 is Anthropic's
+  low-cost classification model ($0.10 / $0.50 per MTok); thinking is disabled for this
+  single-label task. Worst-case cost from `estimate_usd` (≈3 chars/token, full
+  `max_tokens` of output billed): $1.18 (S&P) + $0.43 (Nifty) via Batch. `max_usd` in
+  the config is a per-run cap: the run refuses to start if the worst case is above it,
+  and sync runs stop once measured spend passes it.
+
+## P2 - real event study
+
+- **Sign rule A** (user choice): every LLM link predicts "moves the same way" except the
+  links the LLM marked -1. Baselines predict +1 for every link. The LLM's own sign calls
+  are tested separately (links where it gave +1/-1 vs "unclear").
+- **Same events, same rules as Phase 1.** Market model, 3σ threshold, market-wide-day
+  filter, 20-day gap and horizons are read from `configs/feasibility.yaml` unchanged.
+  Only the price window is extended (to 2026-11-25, separate cache `data/raw_prototype`),
+  over the Phase 1 G1 tickers.
+- **Test sample starts 2017-01-01**, the first year with a full prior-year co-movement
+  graph, so every graph is tested on the same events.
+- **Baselines.** Industry = the Phase 1 PROXY graph as it is (not size-matched; it is
+  the reference). Embedding = the top-N most similar descriptions overall, where
+  N = number of LLM links (matched in total, not per firm). Co-movement = for each year,
+  the top-N pairs by abnormal-return correlation in the previous year only (no
+  look-ahead). LLM-rejected = shortlist pairs the LLM labelled `unrelated`: it isolates
+  what the labelling step adds over the shortlist. Same-firm share-class pairs are
+  dropped from every graph.
+- **Random placebo** = 200 copies of the LLM graph with firm names shuffled (keeps the
+  number of links per firm and the network shape). Reported as a 95% band and a
+  one-sided permutation p-value.
+- **LLM vs baseline** = paired difference on the same events, SE clustered on the union
+  of event dates (both graphs share dates, so their errors are correlated).
+- **Primary result** = S&P 500, CAR[1,5], sign-balanced hit rate (as pre-set in Phase 1).
+  CAR[1,20], Nifty 200, the pre/post-cutoff split and the breakdowns by relation,
+  confidence and LLM sign are secondary/exploratory: 2 universes x 2 horizons x 4
+  baselines x 2 statistics = 32 comparisons, so single |z| near 2 are not claims.
+- **Post-cutoff split** (events from 2026-07-01, after the LLM's training data) is a
+  small sample (a few hundred S&P events), reported as a robustness check only.
+
+## P3 - learned model
+
+- **Rows** = every (source event, shortlist pair) in both directions, including pairs
+  the LLM rejected, so the models can learn whether the LLM's label matters.
+  **Target** = the peer's CAR[1,5] has the same sign as the shock (base rate ~0.50).
+- **Features**, all known at the close of the shock day: LLM link / relation /
+  confidence / sign, which side of a supply-chain link the shocked firm is on,
+  description cosine, same sector / industry, previous-year abnormal-return
+  correlation of the pair, |SAR| and direction of the shock, and the peer's own
+  abnormal return on the shock day.
+- **Walk-forward by calendar year**: train on 2017..Y-1, test on Y, for 2019-2026.
+  LightGBM settings are fixed and conservative (300 trees, 15 leaves, 200 rows per
+  leaf); nothing is tuned on test years. Logistic regression uses standardised
+  features and C = 1.
+- **Rule baseline** = P2 rule A as a score (+1 linked, -1 LLM-negative, 0 rejected).
+- **Evaluation**: pooled out-of-sample AUC with a 95% bootstrap CI over event days;
+  log loss vs the training-period base rate; and the P2 hit-rate statistic when
+  following each model's direction call (all rows, and the 10% most confident per
+  test year). The rule has no "most confident 10%" (all linked pairs score the same).
+- `scikit-learn==1.9.1` (already installed through sentence-transformers) and
+  `lightgbm==4.7.0` added and pinned. No GNN (optional stretch goal in the brief).
+
+## Volatility spillover test - pre-registered (written and committed before any run)
+
+New hypothesis, added after P2/P3 found no reliable *direction* effect (so it is a
+second, separately labelled test, not a re-analysis of the first).
+
+- **H1:** after a source shock, firms linked in the LLM graph move *more than usual*
+  (either way) over days 1-5, beyond what random links show.
+- **Measure per (event, linked peer):** excess abnormal volatility
+  `x = mean |SAR| over days [1,5]  -  mean |SAR| over days [-60,-11]`, where SAR is the
+  peer's market-model standardised abnormal return (parameters estimated before each
+  day, no look-ahead). Pairs with any missing day are dropped.
+- **Same events and graphs as P2** (3σ shocks from 2017-01-01, market-wide days
+  excluded; LLM, Industry, Embedding, Co-movement, LLM-rejected).
+- **Primary test:** S&P 500, days [1,5], LLM graph mean x vs 200 node-shuffled copies of
+  the LLM graph (one-sided permutation p-value; a random peer on the same days absorbs
+  market-wide volatility). Date-clustered SE reported alongside.
+- **Secondary:** Nifty 200; days [1,20]; paired LLM-minus-baseline differences (SE
+  clustered on event dates); by relation type. Treated as exploratory.
+- **Pass:** primary permutation p < 0.05. Reported as-is either way.
+- **Ran as registered** (`make volatility`, results in `results/prototype/vol_*.csv`,
+  `fig_p8_volatility.png`). No setting was changed after the first run. Units are
+  standardised |abnormal return|; the summary converts them to "% above the peer's
+  normal" using the peer's own baseline window.
+
+## P4 - Exposure Monitor with a learning loop (user chose approach A)
+
+- **Product claim:** a risk map, not a signal. It shows which firms are linked to a new
+  shock, why (LLM reason), and how much *extra movement* (either direction) that link
+  has brought after past shocks - the only effect that passed a test.
+- **Per-link evidence** = empirical-Bayes shrinkage of each directed link's excess
+  volatility toward its relation-type average (normal-normal, method of moments).
+  Links with little history lean on the relation average; more shocks -> more weight on
+  their own record. Checked walk-forward by year (`results/prototype/p4_evidence_eval.csv`).
+- **Alerts** = one per (shock, linked firm), logged in `app_data/alerts_{u}.csv` and
+  scored 5 trading days later with the pre-registered measure. Each alert gets a
+  deterministic random **control** (a firm with no LLM link to the shocked firm) scored
+  on the same days, so the scorecard compares like with like.
+- **Simulated alerts** from 2026-07-01 (after the LLM's training cutoff) use evidence
+  fitted only on earlier events, and are labelled `simulated` everywhere. Live alerts
+  start with the first daily scan (2026-11-26). Gap: shocks between the end of the
+  backfill (events need 20 later days in the study data) and the first scan's 5-day
+  catch-up window are in neither log.
+- **Live scan** recomputes the market model on the last 800 calendar days of prices
+  (same estimation window and shock rules as the study). The GitHub Action runs on
+  weekdays at 22:30 UTC on the default branch and commits `app_data/`.
+- **App reads only committed files** (graph/, app_data/, results/prototype/), so it
+  runs anywhere the repo is cloned. `ar.parquet` (float32 abnormal returns, ~10 MB for
+  both markets) powers the event replay. Dependencies: `streamlit==1.67.0`,
+  `pyvis==0.3.2`.
+
+## P5 - results report
+
+- **Separate file, not appended** (`reports/results.qmd`). The spec says "appended to the
+  report"; a second short-paper document keeps the Phase 1 feasibility report exactly
+  as delivered and gives deliverable (4), "results suitable for a short paper", its own
+  file. `make report` renders both; the Pages workflow publishes both.
+- Every number is read at render time from `results/prototype/` and `app_data/`; the
+  scorecard table therefore updates as the daily scan scores new alerts.
+- Figures are shown from code cells (Typst cannot read images outside `reports/`).
+- References to 2025-26 arXiv/FinNLP papers give a bracketed description, not the exact
+  title, until the titles and authors are checked against the sources.

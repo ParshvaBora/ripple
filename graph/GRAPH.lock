@@ -1,0 +1,34 @@
+{
+  "config": {
+    "dir": "graph",
+    "embedding_model": "sentence-transformers/all-mpnet-base-v2",
+    "llm": {
+      "effort": "low",
+      "max_tokens": 1024,
+      "max_usd": 3.0,
+      "model": "claude-haiku-5-5",
+      "ollama_model": "qwen3:4b",
+      "ollama_url": "http://localhost:11434",
+      "price_input": 0.1,
+      "price_output": 0.5,
+      "provider": "anthropic",
+      "thinking": "disabled",
+      "use_batch": true
+    },
+    "max_description_chars": 2500,
+    "top_k_embedding": 10,
+    "top_k_sector": 5
+  },
+  "created": "2026-11-25",
+  "files": {
+    "candidates_nifty200.csv": "fe91558ec8755e997515773bab974ba94c79ef082afb3027bc26bebc5f7b3ba8",
+    "candidates_sp500.csv": "874351ad9ec648e6d31ccf6fd64ca89a415fed164d5c0e76a9295491162de0c6",
+    "company_text_nifty200.csv": "f1e8b320c931e6a54a282fcb13c6bbf05e07d86f45e6b728c52324d2d36a0f64",
+    "company_text_sp500.csv": "a5b97b958159d41f9ef72a5dfe7a1b58d36fba3b53fe516bf66ed982e4c75211",
+    "labels_nifty200.jsonl": "b084f36e2ae7d3eeadcffeefa5f2702a2a3344c9a70b6fce12e8d476c70db326",
+    "labels_sp500.jsonl": "053a54e66e1a326f61227190b76f745ad445a293ac02789b3478fc48fa3cb737",
+    "llm_graph_nifty200.csv": "d9cf1ad768c6dd96b0f46693beeadf063a4dd0c31fbc5d0823d90056aa7483ec",
+    "llm_graph_sp500.csv": "72c0cf84609802ad8683e4b23de8c5f3212c6a62666a1c11c15416c31ec7e3ac"
+  },
+  "prompt_version": "b4275f7d6b3b"
+}
