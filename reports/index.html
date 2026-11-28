@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ripple reports</title>
+<style>
+  :root { --bg: #fcfcfb; --ink: #0b0b0b; --muted: #52514e; --line: #e4e3df; --accent: #2a78d6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1a1a19; --ink: #f0efec; --muted: #c3c2b7; --line: #3a3a38; --accent: #3987e5; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 16px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 32px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 18px; margin: 0 0 6px; }
+  .card p { margin: 0 0 10px; color: var(--muted); }
+  a { color: var(--accent); }
+  .note { font-size: 14px; color: var(--muted); margin-top: 32px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ripple</h1>
+  <p class="lead">How a large move in one stock spreads to linked firms, using an LLM-built company-link graph.</p>
+  <div class="card">
+    <h2>Phase 2 results</h2>
+    <p>The LLM graph, the direction study, the pre-registered volatility test, the learned model and the exposure monitor.</p>
+    <a href="results.html">Read online</a> · <a href="results.pdf">PDF</a>
+  </div>
+  <div class="card">
+    <h2>Phase 1 feasibility study</h2>
+    <p>Data coverage, event counts, statistical power and placebo tests, on a same-industry proxy graph.</p>
+    <a href="feasibility.html">Read online</a> · <a href="feasibility.pdf">PDF</a>
+  </div>
+  <p class="note">Code and data pipeline: <a href="https://github.com/ParshvaBora/ripple">github.com/ParshvaBora/ripple</a>. Research project; analytics only, not investment advice.</p>
+</main>
+</body>
+</html>

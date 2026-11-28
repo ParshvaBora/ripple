@@ -32,7 +32,8 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site
-          cp reports/feasibility.html _site/index.html
+          cp reports/index.html _site/index.html
+          cp reports/feasibility.html _site/feasibility.html
           cp reports/feasibility.pdf _site/feasibility.pdf
           cp reports/results.html _site/results.html
           cp reports/results.pdf _site/results.pdf
