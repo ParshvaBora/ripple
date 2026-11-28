@@ -350,3 +350,10 @@ second, separately labelled test, not a re-analysis of the first).
   is exploratory, not pre-registered: splits by liquidity tercile (Phase 1 median traded
   value) of the linked and the shocked firm, by sector, and the day-by-day decay of the
   excess movement. Used to choose where to extend coverage, not as evidence on its own.
+- **Google News RSS added as a headline source** (free, keyless, date-filtered search:
+  `"<company name>" after:<day-1> before:<day+3>`). Indian shocks query Google first
+  (much wider Indian coverage: Reuters, Economic Times, Business Standard, Moneycontrol),
+  US shocks query Yahoo first; the other source fills in when the first has nothing
+  dated to the shock. Stock-quote pages are dropped. On the first live week, Indian
+  shocks with a story dated to the shock went from 2 of 6 (Yahoo) to 6 of 6. Short
+  tickers can still match unrelated stories (e.g. "DLF"); each headline shows its source.

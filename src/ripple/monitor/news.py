@@ -1,18 +1,21 @@
-"""Context for a shock: recent headlines about the shocked firm (Yahoo Finance via yfinance).
+"""Context for a shock: headlines about the shocked firm, stored in app_data/news_{u}.csv.
 
-Free and keyless, but only the ~10 most recent stories per ticker are available, so
-headlines are fetched on the day a shock is detected and stored in app_data/news_{u}.csv.
+Two free, keyless sources: Google News RSS search (date-filtered; wide Indian coverage)
+and Yahoo Finance via yfinance (only the ~10 most recent stories per ticker).
 """
 
 import re
 import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 import pandas as pd
+import requests
 import yfinance as yf
 
 from ripple.graph.text import name_variants
 
-COLS = ["date", "src", "rank", "published", "title", "publisher", "url", "in_window"]
+COLS = ["date", "src", "rank", "published", "title", "publisher", "url", "in_window", "feed"]
 
 
 def _parse(item: dict) -> dict | None:
@@ -57,20 +60,74 @@ def pick(items: list[dict], day: str, ticker: str = "", names=(), k: int = 3) ->
     return df.head(1).assign(in_window=False)
 
 
+JUNK = ("share price", "stock price", "live nse", "live bse", "price today", "price chart")
+
+
+def google_items(query: str, day: str, india: bool, k: int = 3) -> list[dict]:
+    """Google News RSS search for `query`, restricted to the day before the shock through
+    two days after it. Returns items in the same shape `_parse` reads."""
+    d = pd.Timestamp(day)
+    lo, hi = (d - pd.Timedelta(days=1)).date(), (d + pd.Timedelta(days=3)).date()
+    q = f'"{query}" after:{lo} before:{hi}'
+    loc = "hl=en-IN&gl=IN&ceid=IN:en" if india else "hl=en-US&gl=US&ceid=US:en"
+    url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&{loc}"
+    r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0 (ripple-research)"})
+    r.raise_for_status()
+    out = []
+    for it in ET.fromstring(r.content).findall(".//item"):
+        src = it.findtext("source") or ""
+        title = (it.findtext("title") or "").removesuffix(f" - {src}").strip()
+        if not title or any(j in title.lower() for j in JUNK):
+            continue
+        out.append(
+            {
+                "content": {
+                    "title": title,
+                    "pubDate": it.findtext("pubDate"),
+                    "provider": {"displayName": src},
+                    "canonicalUrl": {"url": it.findtext("link") or ""},
+                }
+            }
+        )
+    return out
+
+
 def fetch(shocks: pd.DataFrame, names: dict | None = None, pause: float = 0.3) -> pd.DataFrame:
     """shocks: date (YYYY-MM-DD), src. names: ticker -> company name (for relevance).
-    Returns stored-format rows; a shock with no relevant story gets no rows."""
+    Sources: Google News first for Indian firms (much wider Indian coverage), Yahoo first
+    for US firms; the second source fills in when the first has nothing dated to the
+    shock. Returns stored-format rows; a shock with no relevant story gets no rows."""
     names = names or {}
     out = []
     for day, src in shocks[["date", "src"]].drop_duplicates().itertuples(index=False):
-        try:
-            items = yf.Ticker(src).news or []
-        except Exception:  # yfinance raises many types on throttling / missing data
-            items = []
-        p = pick(items, day, src, name_variants(names.get(src, "")))
+        variants = name_variants(names.get(src, ""))
+        india = src.endswith(".NS")
+
+        def yahoo(src=src):
+            return yf.Ticker(src).news or []
+
+        def google(variants=variants, day=day, india=india):
+            return google_items(variants[-1], day, india) if variants else []
+
+        p = pd.DataFrame(columns=COLS[3:])
+        for feed, get in (
+            [("google", google), ("yahoo", yahoo)]
+            if india
+            else [("yahoo", yahoo), ("google", google)]
+        ):
+            try:
+                items = get()
+            except Exception:  # network errors, throttling, missing data: try the next feed
+                items = []
+            q = pick(items, day, src, variants).assign(feed=feed)
+            if len(q) and q["in_window"].any():
+                p = q
+                break
+            if p.empty:
+                p = q  # keep the best fallback (latest relevant story) if nothing better
+            time.sleep(pause)
         for r, row in enumerate(p.itertuples(index=False)):
             out.append({"date": day, "src": src, "rank": r, **row._asdict()})
-        time.sleep(pause)
     df = pd.DataFrame(out, columns=COLS)
     if len(df):
         df["published"] = pd.to_datetime(df["published"], utc=True).dt.strftime("%Y-%m-%d %H:%M")

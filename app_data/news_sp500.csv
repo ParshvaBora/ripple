@@ -1,10 +1,10 @@
-date,src,rank,published,title,publisher,url,in_window
-2026-11-25,ADI,0,2026-11-27 19:10,Analog Devices (ADI) Could Be 25% Undervalued Following Record Earnings And New Dividend,Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/analog-devices-adi-could-25-191025451.html,True
-2026-11-25,ADI,1,2026-11-27 18:08,Analog Devices (ADI) Stock May Look Fully Valued Despite Soft Q1 Outlook,Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/analog-devices-adi-stock-may-180831120.html,True
-2026-11-25,ADI,2,2026-11-27 17:25,Is ADI Stock Still Worth Owning After Its Quarter?,Trefis,https://www.trefis.com/stock/adi/articles/629370/is-adi-stock-still-worth-owning-after-its-quarter/2026-11-27,True
-2026-11-25,BG,0,2026-11-25 15:15,Bunge (BG) Stock Is Up 4.9% Today Without Company News,GuruFocus.com,https://finance.yahoo.com/markets/stocks/articles/bunge-bg-stock-4-9-151532861.html,True
-2026-11-25,BG,1,2026-11-24 23:23,"Bunge Global (BG) Forms Enerseed With GDM, Is The Stock 41% Undervalued?",Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/bunge-global-bg-forms-enerseed-232347238.html,True
-2026-11-25,BG,2,2026-11-24 20:46,Bunge (BG) Stock Is Down 7.9% Today Without Company News,GuruFocus.com,https://finance.yahoo.com/markets/stocks/articles/bunge-bg-stock-down-7-204612809.html,True
-2026-11-25,HPQ,0,2026-11-26 11:14,HP (HPQ) Stock May Be 42% Undervalued After Earnings Focus Returns,Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/hp-hpq-stock-may-42-111400088.html,True
-2026-11-25,HPQ,1,2026-11-26 07:16,HP (HPQ) Brings Marketplace Intelligence Into Multi Jet Fusion Software,Simply Wall St.,https://finance.yahoo.com/technology/articles/hp-hpq-brings-marketplace-intelligence-071608618.html,True
-2026-11-25,HPQ,2,2026-11-26 06:18,HP Inc. (HPQ) Explodes After Delivering This Double Dose of Good News,Insider Monkey,https://finance.yahoo.com/markets/stocks/articles/hp-inc-hpq-explodes-delivering-061805487.html,True
+date,src,rank,published,title,publisher,url,in_window,feed
+2026-11-25,ADI,0,2026-11-27 19:10,Analog Devices (ADI) Could Be 25% Undervalued Following Record Earnings And New Dividend,Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/analog-devices-adi-could-25-191025451.html,True,yahoo
+2026-11-25,ADI,1,2026-11-27 18:08,Analog Devices (ADI) Stock May Look Fully Valued Despite Soft Q1 Outlook,Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/analog-devices-adi-stock-may-180831120.html,True,yahoo
+2026-11-25,ADI,2,2026-11-27 17:25,Is ADI Stock Still Worth Owning After Its Quarter?,Trefis,https://www.trefis.com/stock/adi/articles/629370/is-adi-stock-still-worth-owning-after-its-quarter/2026-11-27,True,yahoo
+2026-11-25,BG,0,2026-11-25 15:15,Bunge (BG) Stock Is Up 4.9% Today Without Company News,GuruFocus.com,https://finance.yahoo.com/markets/stocks/articles/bunge-bg-stock-4-9-151532861.html,True,yahoo
+2026-11-25,BG,1,2026-11-24 23:23,"Bunge Global (BG) Forms Enerseed With GDM, Is The Stock 41% Undervalued?",Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/bunge-global-bg-forms-enerseed-232347238.html,True,yahoo
+2026-11-25,BG,2,2026-11-24 20:46,Bunge (BG) Stock Is Down 7.9% Today Without Company News,GuruFocus.com,https://finance.yahoo.com/markets/stocks/articles/bunge-bg-stock-down-7-204612809.html,True,yahoo
+2026-11-25,HPQ,0,2026-11-26 11:14,HP (HPQ) Stock May Be 42% Undervalued After Earnings Focus Returns,Simply Wall St.,https://finance.yahoo.com/markets/stocks/articles/hp-hpq-stock-may-42-111400088.html,True,yahoo
+2026-11-25,HPQ,1,2026-11-26 07:16,HP (HPQ) Brings Marketplace Intelligence Into Multi Jet Fusion Software,Simply Wall St.,https://finance.yahoo.com/technology/articles/hp-hpq-brings-marketplace-intelligence-071608618.html,True,yahoo
+2026-11-25,HPQ,2,2026-11-26 06:18,HP Inc. (HPQ) Explodes After Delivering This Double Dose of Good News,Insider Monkey,https://finance.yahoo.com/markets/stocks/articles/hp-inc-hpq-explodes-delivering-061805487.html,True,yahoo

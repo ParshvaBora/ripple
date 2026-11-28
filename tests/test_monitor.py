@@ -219,3 +219,28 @@ def test_scored_live_alerts_feed_the_daily_refit():
     h = alerts.live_history(s, after="2026-01-01")
     assert len(h) == 1 and h["x"].iloc[0] == pytest.approx(0.0)  # simulated rows excluded
     assert alerts.live_history(s, after=str(idx[70].date())).empty  # already in history
+
+
+def test_google_news_rss_is_parsed_and_quote_pages_dropped(monkeypatch):
+    from ripple.monitor import news
+
+    rss = b"""<rss><channel>
+      <item><title>Tata Steel to buy APL Apollo stake - Reuters</title><link>https://r</link>
+        <pubDate>Mon, 23 Nov 2026 12:01:12 GMT</pubDate><source>Reuters</source></item>
+      <item><title>APL Apollo Share Price - Live NSE - Upstox</title><link>https://u</link>
+        <pubDate>Mon, 23 Nov 2026 13:00:00 GMT</pubDate><source>Upstox</source></item>
+    </channel></rss>"""
+
+    class R:
+        content = rss
+
+        def raise_for_status(self):
+            pass
+
+    seen = {}
+    monkeypatch.setattr(news.requests, "get", lambda url, **kw: seen.setdefault("url", url) and R())
+    items = news.google_items("APL Apollo", "2026-11-23", india=True)
+    assert [i["content"]["title"] for i in items] == ["Tata Steel to buy APL Apollo stake"]
+    assert "after%3A2026-11-22" in seen["url"] and "gl=IN" in seen["url"]
+    p = news.pick(items, "2026-11-23", "APLAPOLLO.NS", ["APL Apollo Tubes", "APL Apollo"])
+    assert p["publisher"].iloc[0] == "Reuters" and bool(p["in_window"].iloc[0])
