@@ -426,3 +426,19 @@ predicted direction (+39 bps over days 1-5). This tests it on **new firms** and 
 - **Secondary (reported either way):** both sides; gross; the P2 statistics (sign-balanced
   hit rate, signed CAR[1,5]) on the new firms; split by liquidity tercile; random-link
   placebo (node-shuffled graph) for the long-only trade.
+- **Result (ran once, as registered): primary FAILS; the signal replicates but does not
+  pay for costs.** 7,485 shocks, 1,532 links touching 219 new firms
+  (`results/prototype/direction_a/summary.csv`, `trades.csv`).
+  - Primary, long-only net of 0.5% round trip: **-0.19%** per trade (t = -2.5). Fail.
+  - Gross: long-only **+0.32%** per trade (t = 4.2); both sides +0.28% (t = 4.8). So the
+    break-even cost is about 0.3% round trip; at 0.3% the long-only net is +0.02% (t = 0.2).
+  - The direction effect **replicates on firms never studied before**: sign-balanced hit
+    rate 51.2% (z = 2.6), signed CAR[1,5] +24.5 bps (t = 4.1).
+  - Random-link placebo: shuffled graphs earn +0.21% gross long-only (95% band
+    0.14%-0.28%), so part of the gross return is generic (e.g. small caps vs a Nifty 50
+    hedge); the LLM graph beats every shuffled copy (p = 0.005), an LLM-specific edge of
+    about +0.11% per trade.
+  - Least-liquid third of the new firms: +0.43% gross (t = 4.5), still below realistic
+    small-cap costs.
+  Not pre-registered, so only ideas for a future registered test: larger shocks only,
+  high-confidence or competitor links, hedging with a small-cap index instead of Nifty 50.
