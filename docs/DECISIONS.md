@@ -397,3 +397,32 @@ Question: is the extra movement of linked firms after a shock (volatility test, 
   Long straddles lose about 2.9% gross over four days either way (the usual volatility
   risk premium), which is not specific to our signal. Note the sample is F&O stocks,
   i.e. the larger, more liquid Indian names. Decision: move to Direction A.
+
+## Direction A - Indian mid/small caps, tradable direction test - pre-registered
+(committed before any price of the new firms is examined)
+
+Exploratory P2/niche result: in the Nifty 200, the least-liquid linked firms drift in the
+predicted direction (+39 bps over days 1-5). This tests it on **new firms** and as a
+**trade**.
+
+- **New firms:** Nifty Midcap 150 + Nifty Smallcap 250 members that are *not* in the
+  Nifty 200 list used so far, passing the Phase 1 data gate (>= 5 years, < 5% missing).
+- **Graph:** same pipeline and prompt as P1 (description embeddings + sector shortlist
+  over Nifty 200 + new firms together, Claude Haiku 5.5 labels), only pairs with at least
+  one new firm are labelled; frozen into GRAPH.lock (existing files unchanged) before any
+  return is computed.
+- **Shocks:** 3σ market-model shocks in *any* firm of the combined universe (Nifty 50 as
+  the market index, same filters as P2), 2017-01-01 onward. Rows: (shock, LLM-linked
+  **new** firm). Predicted sign: rule A.
+- **Trade:** the scan sees the shock after the day-0 close, so enter at the **day-1
+  open**, exit at the **day-5 close**. Return = predicted sign x (stock return -
+  beta x Nifty 50 return over the same window), beta from the market model (hedge with
+  index futures).
+- **Costs:** 0.5% round trip (taxes, fees, spread/impact for small caps); sensitivity
+  0.3% and 0.8%.
+- **Primary test (implementable side):** long-only - rows where the predicted sign is +1
+  (cash-market shorting beyond one day is not available for most of these stocks). Mean
+  net return, SE clustered by event date. **Pass:** mean > 0, one-sided p < 0.05.
+- **Secondary (reported either way):** both sides; gross; the P2 statistics (sign-balanced
+  hit rate, signed CAR[1,5]) on the new firms; split by liquidity tercile; random-link
+  placebo (node-shuffled graph) for the long-only trade.
