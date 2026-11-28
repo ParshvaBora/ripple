@@ -466,3 +466,17 @@ lists neighbours is "one prompt away"; propagation with a delay would not be.
   later at hop 2 than hop 1?).
 - **Known confound:** firms near reacting firms often share a sector, so a sector-wide
   move can look like a chain. The within-event comparison reduces but does not remove it.
+- **Result (ran once, as registered): both primary tests PASS in both markets.**
+  (`results/prototype/chains_summary.csv`, `chains_profile.csv`, `fig_p9_chains.png`)
+  - T1, propagation: hop-2 firms move more than unconnected firms over days 1-5 (S&P
+    +0.016, t = 6.5; Nifty +0.013, t = 3.7), and the effect shrinks with distance
+    (hop 1 > hop 2 > hop 3 > control in both markets).
+  - T2, live: hop-2 firms whose hop-1 link reacted on day 0-1 move more on days 2-5 than
+    hop-2 firms whose hop-1 links stayed quiet, within the same event (S&P +0.016,
+    t = 3.5; Nifty +0.015, t = 1.9, p = 0.03). About 36-37% of hop-2 firms have a reacting
+    hop-1 link.
+  - Direction does not propagate (hop-2 CAR in the hop-1 reaction's direction: t = 0.8
+    S&P, 1.1 Nifty).
+  - Timing: most of hop-1 and hop-2's reaction is on day 0; hop-3's excess peaks on day
+    1-2, i.e. later than the shock day. Sizes are small (hop-2 about 2% more movement
+    than normal). Sector-wide moves remain a possible confound.
