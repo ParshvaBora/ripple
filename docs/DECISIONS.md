@@ -480,3 +480,32 @@ lists neighbours is "one prompt away"; propagation with a delay would not be.
   - Timing: most of hop-1 and hop-2's reaction is on day 0; hop-3's excess peaks on day
     1-2, i.e. later than the shock day. Sizes are small (hop-2 about 2% more movement
     than normal). Sector-wide moves remain a possible confound.
+
+## Typed graph Hawkes model - pre-registered (committed before any fit)
+
+Model of the chain reaction as self-exciting events on the LLM graph, in the spirit of
+multiplex network Hawkes models (arXiv 2606.15755), with an explicit common (market)
+term because shared signals can masquerade as cross-excitation (arXiv 2610.19428).
+
+- **Events:** firm i has an event on day t if |SAR| >= 2 (`N[t, i] = 1`). Days in the
+  data window, all firms in the market's universe.
+- **Discrete-time intensity** (all terms use days before t only):
+  `lambda_i(t) = c * mu_i + a_self * S_i(t) + a_mkt * M(t) + sum_r a_r * E_{r,i}(t)`,
+  where S, M, E are geometrically decaying sums of past events, each with its own decay
+  `b`: own past events (S); share of all firms with an event (M); and, per layer r,
+  confidence-weighted events of i's graph neighbours (E). `P(event) = 1 - exp(-lambda)`.
+- **Layers (typed):** peer, competitor, complementary (incl. the 2 substitute links),
+  supply chain "supplier shocked -> customer", supply chain "customer shocked ->
+  supplier" (undirected supply links: both). Edge weight by LLM confidence: low 0.5,
+  medium 1, high 1.5 (fixed).
+- **Fit:** maximum Bernoulli likelihood (L-BFGS), mu_i = firm's training event rate.
+  Walk-forward: fit on all years before Y, predict every firm-day of year Y, Y = 2019-2026.
+- **Primary test (S&P 500):** out-of-sample log-likelihood gain per firm-day of the typed
+  LLM-graph model over the same model with no graph layers (self + market only),
+  pooled 2019-2026; SE clustered by day. **Pass:** gain > 0 (one-sided p < 0.05) **and**
+  gain larger than for every one of 10 node-shuffled copies of the LLM graph.
+- **Secondary:** Nifty 200; untyped (one layer) vs typed; industry graph instead of LLM
+  graph; Brier score; calibration of 5-day event probabilities; fitted layer strengths
+  and decays (which relations carry ripples, how fast).
+- **If it passes:** next stage (registered separately) is the economic-value test - does
+  sizing with the model's forecasts give a better volatility-targeted portfolio.
