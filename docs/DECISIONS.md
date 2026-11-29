@@ -524,3 +524,23 @@ term because shared signals can masquerade as cross-excitation (arXiv 2610.19428
     ~0.4-0.6 in the Nifty), and in the Nifty they are the strongest layers.
   - The improvement is small in absolute terms (Brier 0.05026 -> 0.05020 S&P): most of
     the predictability is own-history and market-wide, as expected.
+
+## Economic value of the ripple risk forecast - pre-registered (committed before any run)
+
+Question: does sizing positions with the graph Hawkes forecast give better risk control
+than the same procedure without the graph? (Supports the product's "trim X%" guidance.)
+
+- **Forecasts of tomorrow's abnormal-return variance per firm** (walk-forward, test years
+  2019-2026, each year's model fitted on earlier years only):
+  - A: EWMA of daily abnormal returns (RiskMetrics, lambda = 0.94).
+  - B: A x (p_no-graph / p_usual)^k - Hawkes with self + market terms only.
+  - C: A x (p_graph / p_usual)^k - the typed LLM-graph Hawkes.
+  p = Hawkes probability of |SAR| >= 2 tomorrow; p_usual = the firm's training-period
+  event rate; k fitted per model on the training years (1-D search minimising QLIKE).
+- **Primary (S&P 500):** forecast loss QLIKE = log(s^2) + AR^2 / s^2 per firm-day, C vs B;
+  mean difference with SEs clustered by day. **Pass:** C has lower loss, one-sided
+  p < 0.05.
+- **Economic (secondary, reported either way):** long-only inverse-volatility portfolio
+  of all firms' abnormal returns (market-hedged), rebalanced daily with each forecast:
+  realised annualised volatility (lower is better for the same holdings), maximum
+  drawdown, Sharpe ratio, and daily turnover. C vs B and vs A. Nifty 200 as secondary.
