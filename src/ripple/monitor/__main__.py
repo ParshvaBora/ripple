@@ -21,7 +21,7 @@ from ripple.feasibility import data, events
 from ripple.feasibility.config import load_config
 from ripple.graph import freeze, text
 from ripple.model import hawkes as hk
-from ripple.monitor import alerts, evidence, history, news, notify, portfolio, risk
+from ripple.monitor import alerts, evidence, history, news, notify, plain, portfolio, risk
 from ripple.study.__main__ import build_graphs, prepare
 
 PRE = 60  # baseline window needs 60 trading days before a shock
@@ -108,7 +108,7 @@ def write_risk(cfg, u, mm, graph, log, names) -> pd.DataFrame:
 
 
 def book_view(cfg, holdings_text: str):
-    """Portfolio table, summary and the chain rows touching it, from app_data/."""
+    """Portfolio table and summary from app_data/."""
     app = Path(cfg["monitor"]["app_dir"])
     risk_all = portfolio.markets_of(
         {u: pd.read_csv(app / u / "risk_today.csv") for u in cfg["universes"]}
@@ -116,14 +116,7 @@ def book_view(cfg, holdings_text: str):
     logs = [read_log(cfg, u) for u in cfg["universes"]]
     log = pd.concat([x for x in logs if x is not None], ignore_index=True)
     since = (pd.Timestamp(risk_all["as_of"].max()) - pd.Timedelta(days=7)).date().isoformat()
-    t, summary = portfolio.book(portfolio.read(holdings_text), risk_all, log, since)
-    ch = []
-    for u in cfg["universes"]:
-        f = app / u / "chains_today.csv"
-        if f.exists() and f.stat().st_size > 1:
-            ch.append(pd.read_csv(f))
-    ch = pd.concat(ch, ignore_index=True) if ch else pd.DataFrame()
-    return t, summary, portfolio.chains_for(ch, set(t["ticker"]) if len(t) else set())
+    return portfolio.book(portfolio.read(holdings_text), risk_all, log, since)
 
 
 def build(cfg, fcfg, u) -> pd.DataFrame:
@@ -235,6 +228,20 @@ def scan(cfg, fcfg, u) -> None:
     names = firms.set_index("ticker")["name"].to_dict()
     write_risk(cfg, u, mm, monitor_graph(cfg, u), log, names)
 
+    # 6. recent moves in plain language (size vs the market, how rare) for app + digest
+    hist = mm["ar"]
+    if (d / "ar.parquet").exists():  # longer history from the build, for rarity
+        hist = hist.combine_first(pd.read_parquet(d / "ar.parquet")).sort_index()
+    rec = plain.recent_table(hist)
+    rec.to_parquet(d / "recent_moves.parquet", index=False)
+    last = rec.assign(date=rec["date"].dt.strftime("%Y-%m-%d")).set_index(["date", "ticker"])
+    new = new.assign(
+        move=[
+            plain.phrase(last.loc[(dt, s_)]) if (dt, s_) in last.index else ""
+            for dt, s_ in zip(new["date"], new["src"], strict=True)
+        ]
+    )
+
     status = {
         "last_trading_day": str(mm["sar"].index[-1].date()),
         "market_wide_day": bool(mday[-1]),
@@ -274,8 +281,8 @@ def main(argv=None) -> int:
             names = {k: v for r in res for k, v in r[2].items()}
             text = None
             if os.environ.get("RIPPLE_PORTFOLIO", "").strip():
-                t, summary, ch = book_view(cfg, os.environ["RIPPLE_PORTFOLIO"])
-                text = notify.portfolio_digest(t, summary, ch, new, nws, names)
+                t, summary = book_view(cfg, os.environ["RIPPLE_PORTFOLIO"])
+                text = notify.portfolio_digest(t, summary, new, nws, names)
                 if text is None:
                     print("portfolio: nothing elevated and no new shocks")
                     return 0

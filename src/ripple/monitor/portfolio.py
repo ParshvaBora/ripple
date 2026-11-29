@@ -18,6 +18,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from ripple.monitor import plain
+from ripple.monitor.propagation import swing
+
 PATH_MULTIPLE = 1.5  # "in the ripple's path" if tomorrow's risk >= 1.5x usual
 WATCH_MULTIPLE = 1.2
 
@@ -96,6 +99,10 @@ def book(
                 "daily_move_pct": r.sigma_pct,
                 "daily_move_week_pct": r.sigma_pct * m,
                 "trim_pct": 100 * (1 - 1 / m),
+                "swing_usual": swing(r.value, r.sigma_pct)[0],
+                "swing_now": swing(r.value, r.sigma_pct, pct)[1],
+                "swing_usual_txt": plain.money(swing(r.value, r.sigma_pct)[0], r.market),
+                "swing_now_txt": plain.money(swing(r.value, r.sigma_pct, pct)[1], r.market),
             }
         )
     t = pd.DataFrame(rows)

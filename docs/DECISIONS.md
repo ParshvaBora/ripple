@@ -584,3 +584,45 @@ than the same procedure without the graph? (Supports the product's "trim X%" gui
   market-wide-day filter's universe for India; Hawkes parameters are fitted on the Nifty
   200 history and applied to the merged graph; new links use relation-level evidence
   until they gather their own.
+
+## Risk-management product: events in plain language, propagation view, news, brokers
+
+- **No sigmas in anything a user reads.** A move is shown as its size against the market
+  (abnormal return, %) plus how rare it is for that stock: trading days per move at least
+  that large in the stock's own stored history (the build's abnormal returns from 2015,
+  extended by the scan's; about 14 months for the mid/small caps added later), the same
+  history in the digest and the app. "Big move" in the risk table = more than twice the stock's
+  normal daily move beyond the market (the model's |SAR| >= 2), shown as a % threshold.
+  Money: typical 5-day swing of a position = value x normal daily move x sqrt(5), scaled
+  by the link's validated extra movement when a direct link was shocked. The scan writes
+  the last 30 days of moves with their rarity to `app_data/{u}/recent_moves.parquet`.
+- **Hops demoted.** Hop-2 effects are about half of hop-1 (0.016 vs 0.035 excess |SAR|,
+  S&P) and carry no direction, and a prompt can list second-order names. The "next hop"
+  lines are removed from the digest, home page and map. What a prompt cannot give is
+  kept: per direct link, whether it has already reacted since the event (live data),
+  the validated extra movement, and how fast that kind of link fades.
+- **Event propagation view** (`ripple.monitor.propagation`, app page *Event ripple*): for
+  any stock and day, every direct link's move since the event, status (moved with it /
+  against it / not yet / stayed calm after 5 days; "moved" = a day of at least 2x its
+  normal move), expected extra movement, fade time (days to 90% decay of the fitted
+  Hawkes kernel for that relation; supply chain = slower of its two directions,
+  substitute = complementary layer, as in the model), the trader's exposure in money, and
+  a path chart. After the last stored close it switches to delayed Yahoo prices for the
+  current session; the market-relative move there assumes beta = 1 (labelled).
+- **News feed** (app page *News*): live Google News RSS (`when:3d`) for every stock plus
+  Yahoo for US stocks, filtered to headlines naming the firm, at most 5 per stock, cached
+  15 minutes. Scope: the holdings and up to 4 strongest links per holding, or the latest
+  big movers (moves rarer than about once a quarter), or one stock. Headlines link to the
+  source (full articles are not embedded: most sites forbid framing and copying them).
+  "See the ripple" opens the propagation view; a headline published after the close maps
+  to the next session.
+- **Brokers: Zerodha (Kite Connect Personal) and Upstox, both free.** Called with
+  `requests` against the documented REST endpoints (session token + holdings only)
+  rather than the SDKs, which pull in websocket/Twisted dependencies we do not need.
+  Both use a browser login that redirects back to the app; tokens stay in memory
+  (Zerodha's expires 6 AM next day, Upstox's daily). Upstox's 1-year read-only analytics
+  token was not used: reading holdings with it requires a whitelisted static IP, which
+  GitHub Actions and home connections do not have. Holdings imported in the app are
+  saved to `data/private/holdings.csv` (gitignored). The daily cloud digest still reads
+  holdings from the `RIPPLE_PORTFOLIO` secret, since a daily broker login cannot run
+  unattended.

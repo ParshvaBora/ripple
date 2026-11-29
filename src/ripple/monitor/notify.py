@@ -32,17 +32,24 @@ def select(new: pd.DataFrame, wl: set[str]) -> pd.DataFrame:
     return new[hit]
 
 
+def _move(r) -> str:
+    """Plain-language move from the scan ('down 6.2% vs the market, ...')."""
+    m = r.get("move", "") if hasattr(r, "get") else getattr(r, "move", "")
+    if isinstance(m, str) and m:
+        return m
+    return f"large {'rise' if r['sar'] > 0 else 'fall'} vs the market"
+
+
 def digest(new: pd.DataFrame, news: pd.DataFrame, names: dict, top: int = 5) -> str | None:
     """Plain-text digest (HTML-escaped, Telegram 'HTML' parse mode safe)."""
     if new.empty:
         return None
     lines = ["<b>Ripple: new shocks</b>"]
     for (u, day, src), g in new.groupby(["universe", "date", "src"], sort=False):
-        sar = g["sar"].iloc[0]
         nm = html.escape(names.get(src, src))
         lines.append(
             f"\n<b>{html.escape(src)}</b> {nm} ({UNAME.get(u, u)}, {day}): "
-            f"{'up' if sar > 0 else 'down'} {abs(sar):.1f}σ"
+            f"{html.escape(_move(g.iloc[0]))}"
         )
         n = news[(news["date"].astype(str) == day) & (news["src"] == src)] if len(news) else news
         for r in n.head(2).itertuples():
@@ -66,15 +73,14 @@ def digest(new: pd.DataFrame, news: pd.DataFrame, names: dict, top: int = 5) -> 
 def portfolio_digest(
     t: pd.DataFrame,
     summary: dict,
-    chains: pd.DataFrame,
     new: pd.DataFrame,
     news: pd.DataFrame,
     names: dict,
     top_other: int = 3,
-    max_chains: int = 5,
 ) -> str | None:
-    """Book-first digest: holdings in the ripple's path, live chain updates, then a few
-    other new shocks. None when nothing in the book is elevated and nothing is new."""
+    """Book-first digest: holdings in the ripple's path (why, how big, money at risk),
+    then a few other new shocks. None when nothing in the book is elevated and nothing
+    is new."""
     hot = t[t["status"] != "normal"] if len(t) else t
     if hot.empty and new.empty:
         return None
@@ -89,8 +95,10 @@ def portfolio_digest(
     for r in hot.itertuples():
         lines.append(
             f"\n<b>{e(r.ticker)}</b> {e(str(r.name))}: <b>{r.status}</b>, "
-            f"{r.multiple:.1f}x its usual chance of a big move tomorrow "
-            f"({100 * r.p_1d:.0f}%), {100 * r.p_5d:.0f}% over 5 days"
+            f"{100 * r.p_1d:.0f}% chance of a big move tomorrow (more than "
+            f"±{2 * r.daily_move_pct:.1f}% vs the market; "
+            f"usually {100 * r.p_1d / r.multiple:.0f}%), "
+            f"{100 * r.p_5d:.0f}% within 5 days"
         )
         if r.direct_shocks:
             lines.append(
@@ -101,28 +109,8 @@ def portfolio_digest(
             lines.append(f"  driven by: {e(r.drivers)}")
         if r.extra_move_pct > 0:
             lines.append(
-                f"  daily move ±{r.daily_move_pct:.1f}% → ±{r.daily_move_week_pct:.1f}% "
+                f"  typical 5-day swing {e(r.swing_usual_txt)} → {e(r.swing_now_txt)} "
                 f"this week; to keep risk flat, trim ~{r.trim_pct:.0f}%"
-            )
-    c = chains[chains["hop1_reacted"].astype(bool)] if len(chains) else chains
-    if len(c):
-        own = set(t["ticker"]) if len(t) else set()
-        # chains that reach one of your holdings first, at most `max_chains` lines
-        c = c.assign(mine=c["hop2"].isin(own)).sort_values("mine", ascending=False)
-        lines.append("\n<b>Ripple updates</b>")
-        for k, ((day, src, h1), g) in enumerate(c.groupby(["date", "src", "hop1"], sort=False)):
-            if k == max_chains:
-                break
-            g = g.dropna(subset=["hop2"]).drop_duplicates("hop2")
-            g = g.sort_values("hop2_multiple", ascending=False)
-            nxt = [
-                f"<b>{e(x)}</b> ({m:.1f}x)" if x in own else f"{e(x)} ({m:.1f}x)"
-                for x, m in zip(g["hop2"], g["hop2_multiple"], strict=True)
-            ][:4]
-            lines.append(
-                f"  {e(src)} ({day}) → {e(h1)} reacted "
-                f"({c.loc[c['hop1'] == h1, 'hop1_max_sar'].iloc[0]:+.1f}σ)"
-                + (f" → next hop (risk vs usual): {', '.join(nxt)}" if nxt else "")
             )
     if len(new):
         own = set(t["ticker"]) if len(t) else set()
@@ -131,10 +119,7 @@ def portfolio_digest(
         if len(other):
             lines.append("\n<b>Other new shocks</b>")
             for r in other.itertuples():
-                lines.append(
-                    f"  {e(r.src)} {e(names.get(r.src, ''))}: "
-                    f"{'up' if r.sar > 0 else 'down'} {abs(r.sar):.1f}σ"
-                )
+                lines.append(f"  {e(r.src)} {e(names.get(r.src, ''))}: {e(_move(r._asdict()))}")
     lines.append(f"\n<i>{DISCLAIMER} Trim is a risk-sizing suggestion, not advice.</i>")
     return "\n".join(lines)
 

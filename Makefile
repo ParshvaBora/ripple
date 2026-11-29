@@ -61,4 +61,4 @@ notify:
 	uv run $(ENV) python -m ripple.monitor scan --notify
 
 app:
-	uv run streamlit run app/ripple_app.py
+	uv run $(ENV) streamlit run app/ripple_app.py

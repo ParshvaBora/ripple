@@ -70,9 +70,7 @@ def test_portfolio_resolves_tickers_flags_path_and_trims_only_direct_links():
     trim = dict(zip(t["ticker"], t["trim_pct"], strict=True))
     assert trim["AAPL"] == 100 * (1 - 1 / 1.25) and trim["TATASTEEL.NS"] == 0
     assert s["not_covered"] == ["NOPE"]
-    text = notify.portfolio_digest(t, s, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {})
+    text = notify.portfolio_digest(t, s, pd.DataFrame(), pd.DataFrame(), {})
     assert "TATASTEEL.NS" in text and "trim ~20%" in text and "not advice" in text
     calm = t.assign(status="normal")
-    assert (
-        notify.portfolio_digest(calm, s, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}) is None
-    )
+    assert notify.portfolio_digest(calm, s, pd.DataFrame(), pd.DataFrame(), {}) is None

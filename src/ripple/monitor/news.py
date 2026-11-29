@@ -33,12 +33,16 @@ def _parse(item: dict) -> dict | None:
 
 
 def relevant(title: str, ticker: str, names: list[str]) -> bool:
-    """The headline names the firm (any name variant) or its ticker symbol."""
-    t = title.lower()
+    """The headline names the firm (any name variant, as a capitalised word: "Intel" but
+    not "latest intel") or its ticker symbol."""
+
+    def word(w):
+        return re.search(rf"(?<![A-Za-z]){re.escape(w)}(?![A-Za-z])", title) is not None
+
     base = ticker.split(".")[0]
-    if len(base) >= 2 and re.search(rf"(?<![A-Za-z]){re.escape(base)}(?![A-Za-z])", title):
+    if len(base) >= 2 and word(base):
         return True
-    return any(len(n) >= 4 and n.lower() in t for n in names)
+    return any(len(n) >= 4 and word(n) for n in names)
 
 
 def pick(items: list[dict], day: str, ticker: str = "", names=(), k: int = 3) -> pd.DataFrame:
@@ -68,7 +72,10 @@ def google_items(query: str, day: str, india: bool, k: int = 3) -> list[dict]:
     two days after it. Returns items in the same shape `_parse` reads."""
     d = pd.Timestamp(day)
     lo, hi = (d - pd.Timedelta(days=1)).date(), (d + pd.Timedelta(days=3)).date()
-    q = f'"{query}" after:{lo} before:{hi}'
+    return _google(f'"{query}" after:{lo} before:{hi}', india)
+
+
+def _google(q: str, india: bool) -> list[dict]:
     loc = "hl=en-IN&gl=IN&ceid=IN:en" if india else "hl=en-US&gl=US&ceid=US:en"
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&{loc}"
     r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0 (ripple-research)"})
@@ -140,3 +147,45 @@ def merge(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
     seen = set(zip(old["date"].astype(str), old["src"], strict=True))
     new = new[[(d, s) not in seen for d, s in zip(new["date"], new["src"], strict=True)]]
     return pd.concat([old, new], ignore_index=True)
+
+
+def latest(
+    tickers: list[str], names: dict, days: int = 3, per_ticker: int = 5, workers: int = 8
+) -> pd.DataFrame:
+    """Live feed: recent headlines naming each firm (Google News for all, plus Yahoo for
+    US firms), newest first, at most `per_ticker` per firm. Network failures give no rows."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(t):
+        variants = name_variants(names.get(t, ""))
+        india = t.endswith(".NS")
+        items = []
+        for feed, get in (
+            (
+                "google",
+                lambda: _google(f'"{variants[-1]}" when:{days}d', india) if variants else [],
+            ),
+            ("yahoo", lambda: [] if india else (yf.Ticker(t).news or [])),
+        ):
+            try:
+                items += [(feed, i) for i in get()]
+            except Exception:  # throttling or network errors: skip this source
+                pass
+        rows = []
+        for feed, i in items:
+            r = _parse(i)
+            if r and pd.notna(r["published"]) and relevant(r["title"], t, variants):
+                if not any(j in r["title"].lower() for j in JUNK):
+                    rows.append(r | {"ticker": t, "feed": feed})
+        return rows
+
+    with ThreadPoolExecutor(workers) as ex:
+        rows = [r for rs in ex.map(one, tickers) for r in rs]
+    cols = ["ticker", "published", "title", "publisher", "url", "feed"]
+    df = pd.DataFrame(rows, columns=cols)
+    if df.empty:
+        return df
+    cut = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days)
+    df = df[df["published"] >= cut].sort_values("published", ascending=False)
+    df = df.drop_duplicates(["ticker", "title"]).groupby("ticker").head(per_ticker)
+    return df.reset_index(drop=True)
