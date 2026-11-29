@@ -36,6 +36,8 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           RIPPLE_WATCHLIST: ${{ vars.RIPPLE_WATCHLIST }}
+          # Private holdings, e.g. "AAPL:20000, TATASTEEL:150000" -> book-first digest
+          RIPPLE_PORTFOLIO: ${{ secrets.RIPPLE_PORTFOLIO }}
       - name: Commit alert log
         run: |
           git config user.name "ripple-scan[bot]"

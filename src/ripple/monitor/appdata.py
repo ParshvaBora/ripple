@@ -17,9 +17,16 @@ RELATION_COLOR = {
 }
 
 
+def _csv(path: Path) -> pd.DataFrame:
+    return pd.read_csv(path) if path.exists() and path.stat().st_size > 1 else pd.DataFrame()
+
+
 def load(u: str, app_dir="app_data", graph_dir="graph") -> dict:
     d = Path(app_dir) / u
-    g = pd.read_csv(Path(graph_dir) / f"llm_graph_{u}.csv")
+    gfiles = [Path(graph_dir) / f"llm_graph_{u}.csv"]
+    if u == "nifty200":  # the monitor also covers the Indian mid/small caps
+        gfiles.append(Path(graph_dir) / "llm_graph_niftyext.csv")
+    g = pd.concat([pd.read_csv(f) for f in gfiles if f.exists()], ignore_index=True)
     g = g[g["relation"] != "unrelated"]
     cols = ["relation", "confidence", "reason", "expected_sign"]
     links = pd.concat(
@@ -50,6 +57,8 @@ def load(u: str, app_dir="app_data", graph_dir="graph") -> dict:
         "news": pd.read_csv(news_path) if news_path.exists() else pd.DataFrame(),
         "status": json.loads(status.read_text()) if status.exists() else {},
         "ar_path": d / "ar.parquet",
+        "risk": _csv(d / "risk_today.csv"),
+        "chains": _csv(d / "chains_today.csv"),
     }
 
 

@@ -17,6 +17,9 @@ never buy or sell advice.
 | 2 | P3 learned model (walk-forward) | done: no better than chance |
 | 2 | P4 Exposure Monitor app with a learning loop | done |
 | 2 | P5 results report ([reports/results.qmd](reports/results.qmd)) | done |
+| 2 | Chain reactions (multi-hop) and typed graph Hawkes model | done: both pass |
+| 2 | Option-volatility trade, Direction A trade, economic-value sizing test | done: all fail (reported) |
+| 2 | Portfolio-first monitor: ripple risk, live chains, Telegram/email digest | done |
 
 Specs: [`docs/PROJECT_BRIEF.md`](docs/PROJECT_BRIEF.md),
 [`docs/FEASIBILITY_SPEC.md`](docs/FEASIBILITY_SPEC.md),

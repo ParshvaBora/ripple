@@ -544,3 +544,43 @@ than the same procedure without the graph? (Supports the product's "trim X%" gui
   of all firms' abnormal returns (market-hedged), rebalanced daily with each forecast:
   realised annualised volatility (lower is better for the same holdings), maximum
   drawdown, Sharpe ratio, and daily turnover. C vs B and vs A. Nifty 200 as secondary.
+- **Result (ran once, as registered): primary FAILS.** (`results/prototype/econ_tests.csv`,
+  `econ_k.csv`) S&P 500, 902k firm-days 2019-2026: QLIKE of C (graph) vs B (no graph)
+  -0.00002 (t = -0.4); the fitted exponent k on the Hawkes ratio is close to 0 in every
+  year (0.00-0.08), i.e. the variance forecast is essentially the EWMA. Inverse-volatility
+  portfolios are indistinguishable (annualised volatility 6.41% for A, B and C; drawdown
+  -23.5% for all). Nifty 200: no difference either. Both Hawkes variants beat EWMA only
+  slightly in the S&P (t = -2.0 to -2.1), not in the Nifty.
+  **Implication for the product:** used on every stock every day, Ripple does not improve
+  portfolio risk forecasts over a standard volatility model; ordinary volatility
+  clustering dominates daily risk. Its supported value is event-conditional: when a
+  holding is linked to a fresh shock, the extra 5-day movement is measured (volatility
+  test), the event probabilities are calibrated and graph-driven (Hawkes test), and the
+  chain is tracked live. The "trim" figure is therefore shown only for holdings with a
+  direct shocked link, and labelled as conditional. A sizing test restricted to exposed
+  holdings would need its own pre-registration.
+
+## Product completion - portfolio-first monitor
+
+- **Ripple risk engine** (`ripple.monitor.risk`): the typed graph Hawkes model is fitted on
+  full history in `make app-data` (`app_data/{u}/hawkes.json`) and applied after every
+  close: per firm, P(|SAR| >= 2 tomorrow), P over 5 days (assuming no new shocks),
+  multiple of its usual probability, share coming through graph links, and the top
+  neighbour shocks driving it (relation, days ago). Live chain status: for each recent
+  shock, which direct links reacted (|SAR| >= 2 since the shock) and the next hop's risk.
+- **Portfolio-first** (`ripple.monitor.portfolio`): holdings as TICKER:VALUE (Indian
+  tickers without `.NS` accepted). Status *in path* = tomorrow's risk >= 1.5x usual, or a
+  direct link shocked and risk not below usual; *watch* = >= 1.2x or a faded direct link.
+  Sizing ("trim to keep risk flat" = 1 - 1/(1 + extra movement)) only for holdings with a
+  direct shocked link, using the validated 5-day evidence; book number = risk-weighted
+  average extra movement (ignores correlation). Holdings are private: they come from the
+  `RIPPLE_PORTFOLIO` secret / `.env`, never the repo.
+- **Digest:** with a portfolio set, the daily message is about the book (holdings in the
+  path, why, drivers, ranges, trims), then up to 5 live chain updates (chains reaching a
+  holding first), then the 3 largest other new shocks; nothing is sent when nothing in
+  the book is elevated and nothing is new.
+- **Coverage:** the Indian monitor now includes the 223 mid/small caps (frozen
+  `llm_graph_niftyext.csv` merged with the Nifty 200 graph). This changes the live
+  market-wide-day filter's universe for India; Hawkes parameters are fitted on the Nifty
+  200 history and applied to the merged graph; new links use relation-level evidence
+  until they gather their own.

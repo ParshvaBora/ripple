@@ -63,6 +63,82 @@ def digest(new: pd.DataFrame, news: pd.DataFrame, names: dict, top: int = 5) -> 
     return "\n".join(lines)
 
 
+def portfolio_digest(
+    t: pd.DataFrame,
+    summary: dict,
+    chains: pd.DataFrame,
+    new: pd.DataFrame,
+    news: pd.DataFrame,
+    names: dict,
+    top_other: int = 3,
+    max_chains: int = 5,
+) -> str | None:
+    """Book-first digest: holdings in the ripple's path, live chain updates, then a few
+    other new shocks. None when nothing in the book is elevated and nothing is new."""
+    hot = t[t["status"] != "normal"] if len(t) else t
+    if hot.empty and new.empty:
+        return None
+    e = html.escape
+    lines = ["<b>Ripple: your book</b>"]
+    if len(t):
+        lines.append(
+            f"{summary['in_path']} in the ripple's path, {summary['watch']} to watch, of "
+            f"{summary['covered']} holdings covered. Book: about "
+            f"{summary['book_extra_move_pct']:+.1f}% extra movement expected this week."
+        )
+    for r in hot.itertuples():
+        lines.append(
+            f"\n<b>{e(r.ticker)}</b> {e(str(r.name))}: <b>{r.status}</b>, "
+            f"{r.multiple:.1f}x its usual chance of a big move tomorrow "
+            f"({100 * r.p_1d:.0f}%), {100 * r.p_5d:.0f}% over 5 days"
+        )
+        if r.direct_shocks:
+            lines.append(
+                f"  linked to today's shock in {e(r.direct_shocks)} "
+                f"({e(r.direct_relation)}): {e(r.direct_reason)}"
+            )
+        if r.drivers:
+            lines.append(f"  driven by: {e(r.drivers)}")
+        if r.extra_move_pct > 0:
+            lines.append(
+                f"  daily move ±{r.daily_move_pct:.1f}% → ±{r.daily_move_week_pct:.1f}% "
+                f"this week; to keep risk flat, trim ~{r.trim_pct:.0f}%"
+            )
+    c = chains[chains["hop1_reacted"].astype(bool)] if len(chains) else chains
+    if len(c):
+        own = set(t["ticker"]) if len(t) else set()
+        # chains that reach one of your holdings first, at most `max_chains` lines
+        c = c.assign(mine=c["hop2"].isin(own)).sort_values("mine", ascending=False)
+        lines.append("\n<b>Ripple updates</b>")
+        for k, ((day, src, h1), g) in enumerate(c.groupby(["date", "src", "hop1"], sort=False)):
+            if k == max_chains:
+                break
+            g = g.dropna(subset=["hop2"]).drop_duplicates("hop2")
+            g = g.sort_values("hop2_multiple", ascending=False)
+            nxt = [
+                f"<b>{e(x)}</b> ({m:.1f}x)" if x in own else f"{e(x)} ({m:.1f}x)"
+                for x, m in zip(g["hop2"], g["hop2_multiple"], strict=True)
+            ][:4]
+            lines.append(
+                f"  {e(src)} ({day}) → {e(h1)} reacted "
+                f"({c.loc[c['hop1'] == h1, 'hop1_max_sar'].iloc[0]:+.1f}σ)"
+                + (f" → next hop (risk vs usual): {', '.join(nxt)}" if nxt else "")
+            )
+    if len(new):
+        own = set(t["ticker"]) if len(t) else set()
+        other = new[~new["src"].isin(own)].drop_duplicates(["date", "src"])
+        other = other.reindex(other["sar"].abs().sort_values(ascending=False).index).head(top_other)
+        if len(other):
+            lines.append("\n<b>Other new shocks</b>")
+            for r in other.itertuples():
+                lines.append(
+                    f"  {e(r.src)} {e(names.get(r.src, ''))}: "
+                    f"{'up' if r.sar > 0 else 'down'} {abs(r.sar):.1f}σ"
+                )
+    lines.append(f"\n<i>{DISCLAIMER} Trim is a risk-sizing suggestion, not advice.</i>")
+    return "\n".join(lines)
+
+
 def send_telegram(text: str) -> str:
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not (tok and chat):
@@ -98,16 +174,24 @@ def send_email(text: str, subject: str) -> str:
     return "email: sent"
 
 
-def deliver(new: pd.DataFrame, news: pd.DataFrame, names: dict, dry_run: bool = False):
-    new = select(new, watchlist())
-    text = digest(new, news, names)
+def deliver(
+    new: pd.DataFrame,
+    news: pd.DataFrame,
+    names: dict,
+    dry_run: bool = False,
+    text: str | None = None,
+):
+    if text is None:
+        new = select(new, watchlist())
+        text = digest(new, news, names)
     if text is None:
         return ["nothing new to send"]
     if dry_run:
         print(text)
         return ["dry run: printed only"]
-    day = new["date"].max()
-    return [
-        send_telegram(text),
-        send_email(text, f"Ripple: {new['src'].nunique()} new shocks, {day}"),
-    ]
+    subject = (
+        f"Ripple: {new['src'].nunique()} new shocks, {new['date'].max()}"
+        if len(new)
+        else "Ripple: your book's ripple risk"
+    )
+    return [send_telegram(text), send_email(text, subject)]

@@ -9,6 +9,7 @@ The Streamlit app reads only the files these steps write. All steps check GRAPH.
 
 import argparse
 import json
+import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -19,14 +20,50 @@ import yaml
 from ripple.feasibility import data, events
 from ripple.feasibility.config import load_config
 from ripple.graph import freeze, text
-from ripple.monitor import alerts, evidence, history, news, notify
+from ripple.model import hawkes as hk
+from ripple.monitor import alerts, evidence, history, news, notify, portfolio, risk
 from ripple.study.__main__ import build_graphs, prepare
 
 PRE = 60  # baseline window needs 60 trading days before a shock
 
 
+EXTRA = {"nifty200": "niftyext"}  # extra frozen graph merged into a market's monitor
+
+
+def monitor_graph(cfg: dict, u: str) -> pd.DataFrame:
+    """The frozen LLM graph(s) the monitor uses for a market (Nifty 200 + mid/small caps)."""
+    gdir = Path(cfg["graph"]["dir"])
+    gs = [pd.read_csv(gdir / f"llm_graph_{u}.csv")]
+    if u in EXTRA and (gdir / f"llm_graph_{EXTRA[u]}.csv").exists():
+        gs.append(pd.read_csv(gdir / f"llm_graph_{EXTRA[u]}.csv"))
+    return pd.concat(gs, ignore_index=True).drop_duplicates(["ticker_a", "ticker_b"])
+
+
+def monitor_firms(cfg: dict, u: str) -> pd.DataFrame:
+    """Firms covered live: the study universe plus, for India, the mid/small caps."""
+    firms = text.universe_tickers(cfg, u)
+    if u in EXTRA:
+        from ripple.study import direction_a
+
+        try:
+            extra = direction_a.new_firms()[["ticker", "name", "sector", "industry"]]
+            firms = pd.concat([firms, extra], ignore_index=True).drop_duplicates("ticker")
+        except FileNotFoundError:
+            pass
+    return firms.reset_index(drop=True)
+
+
+def adjacency(g: pd.DataFrame) -> dict:
+    g = g[g["relation"] != "unrelated"]
+    adj: dict = {}
+    for a, b in zip(g["ticker_a"], g["ticker_b"], strict=True):
+        adj.setdefault(a, set()).add(b)
+        adj.setdefault(b, set()).add(a)
+    return adj
+
+
 def llm_directed(cfg: dict, u: str, nodes: set) -> pd.DataFrame:
-    g = pd.read_csv(Path(cfg["graph"]["dir"]) / f"llm_graph_{u}.csv")
+    g = monitor_graph(cfg, u)
     g = g[(g["relation"] != "unrelated") & g["ticker_a"].isin(nodes) & g["ticker_b"].isin(nodes)]
     cols = ["relation", "confidence", "reason", "expected_sign"]
     fwd = g[cols].assign(src=g["ticker_a"].to_numpy(), peer=g["ticker_b"].to_numpy())
@@ -43,6 +80,52 @@ def read_log(cfg, u) -> pd.DataFrame | None:
     return pd.read_csv(p) if p.exists() else None
 
 
+def write_risk(cfg, u, mm, graph, log, names) -> pd.DataFrame:
+    """Tomorrow's ripple risk per firm, top drivers and chain status -> app_data/{u}/."""
+    d = Path(cfg["monitor"]["app_dir"]) / u
+    sar = mm["sar"]
+    params = risk.load(d / "hawkes.json")
+    W = hk.layer_matrices(graph, list(sar.columns))
+    r = risk.forecast(sar, W, params)
+    r["sigma_pct"] = risk.sigma_pct(mm).reindex(r["ticker"]).to_numpy()
+    r["name"] = r["ticker"].map(names)
+    dr = risk.drivers(sar, W, params)
+    txt = dr.groupby("ticker").apply(
+        lambda g: "; ".join(
+            f"{x.driver} ({x.relation}, {x.days_ago}d ago)" for x in g.itertuples()
+        ),
+        include_groups=False,
+    )
+    r["drivers"] = r["ticker"].map(txt).fillna("")
+    r["as_of"] = str(sar.index[-1].date())
+    r.to_csv(d / "risk_today.csv", index=False)
+    recent = sar.index[-cfg["monitor"]["recent_days"] :]
+    live = pd.DataFrame() if log is None else log[log["source"] == "live"]
+    sh = live[live["date"] >= str(recent[0].date())][["date", "src", "sar"]].drop_duplicates()
+    ch = risk.chains(sar, sh, adjacency(graph), r) if len(sh) else pd.DataFrame()
+    ch.to_csv(d / "chains_today.csv", index=False)
+    return r
+
+
+def book_view(cfg, holdings_text: str):
+    """Portfolio table, summary and the chain rows touching it, from app_data/."""
+    app = Path(cfg["monitor"]["app_dir"])
+    risk_all = portfolio.markets_of(
+        {u: pd.read_csv(app / u / "risk_today.csv") for u in cfg["universes"]}
+    )
+    logs = [read_log(cfg, u) for u in cfg["universes"]]
+    log = pd.concat([x for x in logs if x is not None], ignore_index=True)
+    since = (pd.Timestamp(risk_all["as_of"].max()) - pd.Timedelta(days=7)).date().isoformat()
+    t, summary = portfolio.book(portfolio.read(holdings_text), risk_all, log, since)
+    ch = []
+    for u in cfg["universes"]:
+        f = app / u / "chains_today.csv"
+        if f.exists() and f.stat().st_size > 1:
+            ch.append(pd.read_csv(f))
+    ch = pd.concat(ch, ignore_index=True) if ch else pd.DataFrame()
+    return t, summary, portfolio.chains_for(ch, set(t["ticker"]) if len(t) else set())
+
+
 def build(cfg, fcfg, u) -> pd.DataFrame:
     out = Path(cfg["monitor"]["app_dir"]) / u
     out.mkdir(parents=True, exist_ok=True)
@@ -53,7 +136,12 @@ def build(cfg, fcfg, u) -> pd.DataFrame:
     h[cols].to_parquet(out / "link_history.parquet", compression="zstd")  # daily refit base
     pairs.to_csv(out / "pair_evidence.csv", index=False)
     rels.to_csv(out / "relation_evidence.csv", index=False)
-    prep["firms"].to_csv(out / "firms.csv", index=False)
+    monitor_firms(cfg, u).to_csv(out / "firms.csv", index=False)
+    sar = prep["mm"]["sar"]
+    sar = sar[sar.index >= sar.dropna(how="all").index[0]]
+    g = pd.read_csv(Path(cfg["graph"]["dir"]) / f"llm_graph_{u}.csv")
+    params = risk.fit_params(sar, hk.layer_matrices(g, list(sar.columns)))
+    risk.save(params, out / "hawkes.json")  # typed graph Hawkes, fitted on full history
     prep["ev"][["date", "ticker", "sar"]].to_csv(out / "events.csv", index=False)
     prep["mm"]["ar"].astype("float32").to_parquet(out / "ar.parquet", compression="zstd")
     print(f"[{u}] evidence for {len(pairs)} links from {len(h):,} link-shocks")
@@ -81,7 +169,7 @@ def backfill(cfg, fcfg, u) -> None:
 
 def scan(cfg, fcfg, u) -> None:
     mcfg, ucfg, ecfg = cfg["monitor"], fcfg["universes"][u], fcfg["events"]
-    firms = text.universe_tickers(cfg, u)
+    firms = monitor_firms(cfg, u)
     start = (date.today() - timedelta(days=mcfg["history_days"])).isoformat()
     end = (date.today() + timedelta(days=1)).isoformat()
     close, _ = data.download_prices(firms["ticker"].tolist() + [ucfg["market_index"]], start, end)
@@ -143,6 +231,10 @@ def scan(cfg, fcfg, u) -> None:
     all_news = news.merge(old_news, fresh)
     all_news.to_csv(npath, index=False)
 
+    # 5. ripple risk for tomorrow (typed graph Hawkes) + live chain status
+    names = firms.set_index("ticker")["name"].to_dict()
+    write_risk(cfg, u, mm, monitor_graph(cfg, u), log, names)
+
     status = {
         "last_trading_day": str(mm["sar"].index[-1].date()),
         "market_wide_day": bool(mday[-1]),
@@ -153,7 +245,6 @@ def scan(cfg, fcfg, u) -> None:
     }
     (d / "scan_status.json").write_text(json.dumps(status, indent=1))
     print(f"[{u}] scan {status}")
-    names = firms.set_index("ticker")["name"].to_dict()
     return new, all_news, names
 
 
@@ -181,7 +272,14 @@ def main(argv=None) -> int:
             new = pd.concat([r[0] for r in res], ignore_index=True)
             nws = pd.concat([r[1] for r in res], ignore_index=True)
             names = {k: v for r in res for k, v in r[2].items()}
-            for line in notify.deliver(new, nws, names, dry_run=a.dry_run):
+            text = None
+            if os.environ.get("RIPPLE_PORTFOLIO", "").strip():
+                t, summary, ch = book_view(cfg, os.environ["RIPPLE_PORTFOLIO"])
+                text = notify.portfolio_digest(t, summary, ch, new, nws, names)
+                if text is None:
+                    print("portfolio: nothing elevated and no new shocks")
+                    return 0
+            for line in notify.deliver(new, nws, names, dry_run=a.dry_run, text=text):
                 print(line)
     return 0
 

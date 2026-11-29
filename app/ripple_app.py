@@ -4,6 +4,7 @@ Reads only committed files (graph/, app_data/, results/prototype/). Analytics on
 not investment advice.
 """
 
+import os
 from pathlib import Path
 
 import altair as alt
@@ -12,9 +13,10 @@ import streamlit as st
 import streamlit.components.v1 as components
 from pyvis.network import Network
 
-from ripple.monitor import appdata
+from ripple.monitor import appdata, portfolio
 
 ROOT = Path(__file__).resolve().parents[1]
+MARKETS = ["sp500", "nifty200"]
 RES = ROOT / "results" / "prototype"
 DISCLAIMER = (
     "Analytics only, not investment advice. Ripple shows which firms are linked and how "
@@ -52,6 +54,7 @@ u = st.sidebar.selectbox(
 page = st.sidebar.radio(
     "Page",
     [
+        "My ripple risk",
         "Today's shocks",
         "Ripple map",
         "My portfolio",
@@ -92,7 +95,103 @@ def alert_view(a: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------- pages ----------------
-if page == "Today's shocks":
+if page == "My ripple risk":
+    st.title("My ripple risk")
+    st.caption(
+        "Your holdings against today's shocks: chance of a large move (|SAR| >= 2) tomorrow "
+        "and over 5 days from the typed graph Hawkes model, which links are driving it, and "
+        "a risk-flat sizing suggestion from the validated 5-day extra-movement evidence."
+    )
+    default_book = os.environ.get(
+        "RIPPLE_PORTFOLIO", "AMD:20000, NVDA:30000, DELL:15000, TATASTEEL:200000, JSWSTEEL:150000"
+    )
+    raw = st.text_area(
+        "Holdings (TICKER:VALUE, comma separated; Indian tickers without .NS ok)",
+        st.session_state.get("book", default_book),
+    )
+    st.session_state["book"] = raw
+    all_risk = pd.concat([load(m)["risk"].assign(market=m) for m in MARKETS], ignore_index=True)
+    all_alerts = pd.concat([load(m)["alerts"] for m in MARKETS], ignore_index=True)
+    if all_risk.empty:
+        st.warning("No risk file yet: run `make scan`.")
+        st.stop()
+    as_of = all_risk["as_of"].max()
+    since = (pd.Timestamp(as_of) - pd.Timedelta(days=7)).date().isoformat()
+    t, summ = portfolio.book(portfolio.read(raw), all_risk, all_alerts, since)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Holdings covered", f"{summ['covered']}/{summ['holdings']}")
+    c2.metric("In the ripple's path", summ.get("in_path", 0))
+    c3.metric("To watch", summ.get("watch", 0))
+    c4.metric("Book: extra movement this week", f"{summ.get('book_extra_move_pct', 0):+.1f}%")
+    if summ["not_covered"]:
+        st.caption("Not covered: " + ", ".join(summ["not_covered"]))
+    st.caption(f"Risk as of the close on {as_of}; refreshed after each close.")
+    if len(t):
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "holding": [f"{x} · {y}" for x, y in zip(t["ticker"], t["name"], strict=True)],
+                    "status": t["status"],
+                    "risk tomorrow vs usual": [
+                        f"{m:.1f}x ({100 * p:.0f}%)"
+                        for m, p in zip(t["multiple"], t["p_1d"], strict=True)
+                    ],
+                    "chance over 5 days": [f"{100 * p:.0f}%" for p in t["p_5d"]],
+                    "daily move: usual -> this week": [
+                        f"±{a:.1f}% -> ±{b:.1f}%"
+                        for a, b in zip(t["daily_move_pct"], t["daily_move_week_pct"], strict=True)
+                    ],
+                    "trim to keep risk flat": [
+                        f"{x:.0f}%" if x > 0 else "-" for x in t["trim_pct"]
+                    ],
+                    "why": [
+                        (f"{ds} shocked ({rel}): {rs} " if ds else "")
+                        + (f"| drivers: {dr}" if dr else "")
+                        for ds, rel, rs, dr in zip(
+                            t["direct_shocks"],
+                            t["direct_relation"],
+                            t["direct_reason"],
+                            t["drivers"].fillna(""),
+                            strict=True,
+                        )
+                    ],
+                }
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+        chains = pd.concat([load(m)["chains"] for m in MARKETS], ignore_index=True)
+        mine = portfolio.chains_for(chains, set(t["ticker"])) if len(chains) else chains
+        mine = mine[mine["hop1_reacted"].astype(bool)] if len(mine) else mine
+        if len(mine):
+            st.subheader("Ripple updates touching your book")
+            own = set(t["ticker"])
+            for (day, src, h1), g in list(mine.groupby(["date", "src", "hop1"], sort=False))[:8]:
+                g = g.dropna(subset=["hop2"]).drop_duplicates("hop2")
+                g = g.sort_values("hop2_multiple", ascending=False).head(5)
+                nxt = ", ".join(f"**{x}**" if x in own else x for x in g["hop2"]) or "-"
+                st.markdown(
+                    f"- {src} ({day}) → **{h1} reacted** "
+                    f"({g['hop1_max_sar'].iloc[0] if len(g) else 0:+.1f}σ) → next: {nxt}"
+                )
+    sc = appdata.scorecard(all_alerts)
+    live = sc[sc["source"] == "live"] if len(sc) else sc
+    st.subheader("Live track record")
+    if live.empty:
+        n_live = int((all_alerts["source"] == "live").sum())
+        st.caption(
+            f"{n_live} live alerts logged; each is scored 5 trading days after its "
+            "shock. Scores appear here as they mature (simulated record on Scorecard)."
+        )
+    else:
+        r = live.iloc[0]
+        st.metric(
+            "Alerted firms vs random firms (excess movement)",
+            f"{r['diff']:+.3f}",
+            f"{int(r['n_alerts'])} live alerts scored",
+        )
+
+elif page == "Today's shocks":
     st.title("Today's shocks")
     live = alerts[alerts["source"] == "live"] if not alerts.empty else alerts
     if live.empty:
@@ -157,6 +256,24 @@ elif page == "Ripple map":
         )
         net.add_node(r.peer, label=r.peer, title=tip, color=col, size=14)
         net.add_edge(f, r.peer, color=col, width=width.get(r.confidence, 2), title=r.relation)
+    show2 = st.checkbox("Show the next hop (firms linked to these), sized by today's risk")
+    rk = d["risk"].set_index("ticker") if len(d["risk"]) else pd.DataFrame()
+    if show2:
+        seen = {f, *lk["peer"]}
+        for p_ in lk["peer"]:
+            for q in d["links"].loc[d["links"]["src"] == p_, "peer"]:
+                if q in seen:
+                    continue
+                seen.add(q)
+                m = float(rk.at[q, "multiple"]) if q in rk.index else 1.0
+                net.add_node(
+                    q,
+                    label=q,
+                    title=f"{name(d, q)}\nrisk tomorrow: {m:.1f}x usual",
+                    color="#d9d8d4" if m < 1.2 else "#e34948",
+                    size=6 + 6 * min(m, 3),
+                )
+                net.add_edge(p_, q, color="#d9d8d4", width=1)
     components.html(net.generate_html(), height=540)
     st.caption(
         "Colour = relation (blue peer, orange competitor, green supply chain, yellow "
@@ -368,6 +485,12 @@ return| over days 1-5 was {v["llm_mean"]:.3f}, against {v["random_lo"]:.3f} to
 **How to use it.** As a risk map: which of your holdings are exposed to today's shocks,
 why, and how much extra movement that kind of link has historically brought. Not as a
 buy/sell signal.
+
+**Sizing.** Used on every stock every day, the ripple forecast does not beat a standard
+volatility model (pre-registered test, failed: the graph adds nothing to everyday variance
+forecasts). The "trim" shown on *My ripple risk* applies only to holdings linked to a fresh
+shock, where the extra movement is measured; treat it as a conditional guide, not a
+portfolio-wide rule.
 
 **Limitations.** Survivorship (today's index members only); Yahoo Finance data; business
 descriptions are from 2026 (look-ahead for older events); the LLM may recognise firms
