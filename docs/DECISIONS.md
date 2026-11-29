@@ -509,3 +509,18 @@ term because shared signals can masquerade as cross-excitation (arXiv 2610.19428
   and decays (which relations carry ripples, how fast).
 - **If it passes:** next stage (registered separately) is the economic-value test - does
   sizing with the model's forecasts give a better volatility-targeted portfolio.
+- **Result (ran once, as registered): PASS in both markets.**
+  (`results/prototype/hawkes_tests.csv`, `hawkes_params.csv`, `hawkes_calibration.csv`)
+  - S&P 500 (primary): typed LLM-graph Hawkes beats the self + market model out of sample
+    (2019-2026) by +2.85e-4 log-likelihood per firm-day (t = 5.9, p < 1e-8), and beats all
+    10 shuffled graphs (best shuffle +1.1e-5). Nifty 200: +1.43e-4 (t = 3.8), beats all
+    shuffles.
+  - LLM graph vs industry graph: the industry graph gains about half as much in the S&P
+    (+1.34e-4) and nothing significant in the Nifty (+1.4e-5, t = 0.5).
+  - Typed vs untyped: no accuracy gain from typing (untyped +2.99e-4 S&P); the layers add
+    interpretation, not prediction.
+  - Fitted dynamics (2026 fit): supply-chain links carry ripples **more slowly** than
+    peer/competitor links (half-life ~2.7-3.5 days vs ~1.3-1.4 in the S&P; ~1.2-1.8 vs
+    ~0.4-0.6 in the Nifty), and in the Nifty they are the strongest layers.
+  - The improvement is small in absolute terms (Brier 0.05026 -> 0.05020 S&P): most of
+    the predictability is own-history and market-wide, as expected.
