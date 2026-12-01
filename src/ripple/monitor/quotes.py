@@ -24,6 +24,14 @@ def _close(df: pd.DataFrame, tickers: list[str]) -> pd.DataFrame:
     return c
 
 
+def exchange_tz(ticker: str) -> str:
+    return (
+        "Asia/Kolkata"
+        if ticker.endswith((".NS", ".BO")) or ticker == "^NSEI"
+        else "America/New_York"
+    )
+
+
 def summarise(intraday: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
     """Per ticker: last price, change vs the previous session's close (%), today's
     intraday path (sparkline) and the time of the last bar. Each ticker uses its own
@@ -35,6 +43,8 @@ def summarise(intraday: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
         if d.empty:
             continue
         if len(i):
+            if i.index.tz is not None:  # a mixed US/India download shares one clock
+                i = i.tz_convert(exchange_tz(t))
             day = i.index[-1].date()
             prev = d[d.index.date < day]
             price, spark, at = float(i.iloc[-1]), i.to_list(), i.index[-1]

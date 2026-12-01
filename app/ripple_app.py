@@ -6,6 +6,7 @@ app/theme.css + .streamlit/config.toml; charts: ripple.monitor.charts. Setting u
 broker logins: docs/SETUP.md. Analytics only, not investment advice.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -42,7 +43,9 @@ INDEX = {"sp500": "^GSPC", "nifty200": "^NSEI"}
 RES = ROOT / "results" / "prototype"
 PRIVATE = ROOT / "data" / "private"  # gitignored (data/)
 SAVED_BOOK, PROFILE = PRIVATE / "holdings.csv", PRIVATE / "profile.json"
-HOSTED = os.environ.get("RIPPLE_HOSTED") == "1"  # shared server: holdings stay in the session
+# Shared server (Streamlit Cloud mounts the repo at /mount/src): never save to its disk
+# except per signed-in account.
+HOSTED = os.environ.get("RIPPLE_HOSTED") == "1" or Path("/mount/src").exists()
 SAMPLE = "AMD:20000, NVDA:30000, DELL:15000, TATASTEEL:200000, JSWSTEEL:150000"
 DISCLAIMER = (
     "Analytics only, not investment advice. Ripple sizes risk and shows which firms are "
@@ -272,15 +275,67 @@ def trading_day_of(local: pd.Timestamp, india: bool):
     return (local + pd.Timedelta(days=1)).date() if after else local.date()
 
 
+# ---------------- accounts: Google sign-in (st.login) decides where a list is saved -------
+def auth_ready() -> bool:
+    """True when an OIDC login (e.g. Google) is configured in .streamlit/secrets.toml or the
+    host's Secrets box: [auth] redirect_uri, cookie_secret, client_id, client_secret,
+    server_metadata_url."""
+    try:
+        a = dict(st.secrets.get("auth", {}))
+    except Exception:  # no secrets file at all
+        return False
+    need = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
+    return all(a.get(k) for k in need)
+
+
+AUTH = auth_ready()
+
+
+def account() -> str | None:
+    """The signed-in account's e-mail, or None."""
+    if not AUTH:
+        return None
+    try:
+        return st.user.email if st.user.is_logged_in else None
+    except Exception:  # identity cookie unreadable: treat as signed out
+        return None
+
+
+def on_this_computer() -> bool:
+    """Opened at localhost on the machine running the app (not a shared server)."""
+    try:
+        host = (st.context.headers.get("Host") or "").rsplit(":", 1)[0]
+    except Exception:
+        host = ""
+    return not HOSTED and host in ("localhost", "127.0.0.1", "[::1]")
+
+
+def store() -> tuple[Path, Path] | None:
+    """Where this visitor's list is saved: under their account (a hash of the e-mail, so
+    no address is written to disk), on this computer when run locally, else nowhere
+    (it lives only in this browser tab)."""
+    who = account()
+    if who:
+        d = PRIVATE / "users" / hashlib.sha256(who.lower().encode()).hexdigest()[:24]
+        return d / "holdings.csv", d / "profile.json"
+    if on_this_computer():
+        return SAVED_BOOK, PROFILE
+    return None
+
+
 # ---------------- sign-in: broker login, file, typed or sample holdings ----------------
 def sign_in(h: pd.DataFrame, source: str, user: str = "", skipped=()) -> None:
     ss["book_df"] = h[["ticker", "value"]].reset_index(drop=True)
     ss["signed_in"], ss["user"] = source, user
     ss.pop("signed_out", None)
-    if not HOSTED and source != "sample":  # keep it on this computer only (never committed)
-        PRIVATE.mkdir(parents=True, exist_ok=True)
-        ss["book_df"].to_csv(SAVED_BOOK, index=False)
-        PROFILE.write_text(json.dumps({"source": source, "user": user}))
+    p = store()
+    if p and source != "sample":  # this account / this computer only (never committed)
+        try:
+            p[0].parent.mkdir(parents=True, exist_ok=True)
+            ss["book_df"].to_csv(p[0], index=False)
+            p[1].write_text(json.dumps({"source": source, "user": user}))
+        except OSError:  # read-only disk: keep it in the session only
+            pass
     msg = f"{len(h)} holdings and open positions loaded from {source}."
     if skipped:
         msg += " Not covered: " + ", ".join(skipped) + "."
@@ -288,11 +343,20 @@ def sign_in(h: pd.DataFrame, source: str, user: str = "", skipped=()) -> None:
 
 
 def sign_out() -> None:
+    """Clear the list. Locally the saved file goes too; a signed-in account keeps its list
+    for next time and is logged out of Google."""
     for k in ("book_df", "signed_in", "user"):
         ss.pop(k, None)
-    for f in (SAVED_BOOK, PROFILE):
-        f.unlink(missing_ok=True)
+    if account():
+        ss["logout"] = True
+    elif on_this_computer():
+        for f in (SAVED_BOOK, PROFILE):
+            f.unlink(missing_ok=True)
     ss["signed_out"] = True
+
+
+if ss.pop("logout", False):
+    st.logout()
 
 
 def change_holdings() -> None:
@@ -319,12 +383,13 @@ except Exception as e:  # show the broker's error, keep the app usable
     ss["book_msg"] = f"Broker sign-in failed: {e}"
     st.query_params.clear()
 
-if "signed_in" not in ss and not ss.get("signed_out") and not HOSTED:  # returning, same computer
-    if SAVED_BOOK.exists():
-        prof = json.loads(PROFILE.read_text()) if PROFILE.exists() else {}
-        ss["book_df"] = pd.read_csv(SAVED_BOOK)[["ticker", "value"]]
+_saved = store()
+if "signed_in" not in ss and not ss.get("signed_out") and _saved:  # returning visitor
+    if _saved[0].exists():
+        prof = json.loads(_saved[1].read_text()) if _saved[1].exists() else {}
+        ss["book_df"] = pd.read_csv(_saved[0])[["ticker", "value"]]
         ss["signed_in"], ss["user"] = prof.get("source", "a saved list"), prof.get("user", "")
-    elif os.environ.get("RIPPLE_PORTFOLIO"):
+    elif on_this_computer() and os.environ.get("RIPPLE_PORTFOLIO"):
         ss["book_df"] = portfolio.read(os.environ["RIPPLE_PORTFOLIO"])
         ss["signed_in"], ss["user"] = ".env", ""
 
@@ -393,6 +458,23 @@ def welcome() -> None:
                         unsafe_allow_html=True,
                     )
     with right, st.container(key="card_connect"):
+        who = account()
+        if AUTH and not who:
+            st.markdown("### Sign in")
+            st.caption(
+                "Sign in so your holdings are saved to your account and only you see them. "
+                "Without signing in they stay in this browser tab and are gone when you close it."
+            )
+            st.button(
+                "Continue with Google",
+                on_click=st.login,
+                type="primary",
+                icon=":material/account_circle:",
+                key="google_login",
+            )
+            st.divider()
+        elif who:
+            html(pill(f"Signed in as {who}", "lime"))
         st.markdown("### Connect your portfolio")
         st.caption(
             "Read-only: Ripple reads holdings and open positions. It cannot place orders "
@@ -463,9 +545,14 @@ def welcome() -> None:
             if st.button("Explore with the sample book", type="primary", key="sample_go"):
                 sign_in(portfolio.read(SAMPLE), "sample")
                 st.rerun()
+        where = store()
         st.caption(
-            "Your list stays in this browser session"
-            + ("." if HOSTED else " and in data/private/ on this computer (never committed).")
+            "Your list is saved to your account; nobody else signing in can see it."
+            if account()
+            else "Your list stays in this browser session and in data/private/ on this "
+            "computer (never committed)."
+            if where
+            else "Your list stays in this browser tab only; nothing is saved on the server."
         )
 
 
@@ -497,6 +584,7 @@ with st.sidebar:
     html(
         f'<p class="r-side-note">Holdings from <b>{ss["signed_in"]}</b>'
         + (f" · {who}" if who else "")
+        + (f"<br>Account: {account()}" if account() else "")
         + "</p>"
     )
     c1, c2 = st.columns(2)
@@ -833,18 +921,20 @@ elif page == "stocks":
     )
     t, _ = my_book()
     own = list(t["ticker"]) if len(t) else []
-    near = (
-        LINKS[LINKS["src"].isin(own) & ~LINKS["peer"].isin(own)]
-        .sort_values("expected_pct", ascending=False)
-        .drop_duplicates("peer")
-        .groupby("src")
-        .head(3)
-    )
-    role = {x: "your holding" for x in own}
-    for r in near.itertuples():
-        role.setdefault(r.peer, f"linked to {short(r.src)}")
     extra = ss.setdefault("watch_extra", [])
-    watch = list(dict.fromkeys(own + extra + list(near["peer"])))
+    anchors = list(dict.fromkeys(own + extra))
+    # Each of your stocks, then the firms most likely to pass a shock to it (strongest
+    # links first). A firm linked to two of your stocks is listed under the first.
+    ranked = LINKS.sort_values("expected_pct", ascending=False).drop_duplicates(["src", "peer"])
+    rows, role = [], {}
+    for a in anchors:
+        role[a] = "your holding" if a in own else "added by you"
+        rows.append((a, role[a], False))
+        for r in ranked[ranked["src"] == a].head(3).itertuples():
+            if r.peer not in anchors and r.peer not in role:
+                role[r.peer] = f"{r.relation.replace('_', ' ')} of {short(a)}"
+                rows.append((r.peer, role[r.peer], True))
+    watch = [x for x, _, _ in rows]
 
     def add_stock() -> None:
         add = ss.get("stock_add")
@@ -854,29 +944,86 @@ elif page == "stocks":
             ss["stock_sel"] = add
             ss["stock_add"] = None
 
-    with st.container(key="card_stocksearch"):
-        st.selectbox(
-            "Add a stock",
-            sorted(NAMES),
-            index=None,
-            format_func=label,
-            placeholder="Search any company on the map to add it",
-            label_visibility="collapsed",
-            key="stock_add",
-            on_change=add_stock,
-        )
-    watch = list(dict.fromkeys(own + extra + list(near["peer"])))
-    if not watch:
-        st.info("Add a stock above to start a watchlist.")
-        st.stop()
-    if ss.get("stock_sel") not in watch:
-        ss["stock_sel"] = watch[0]
-
     def cur(t: str) -> str:
         return "₹" if t.endswith(".NS") else "$"
 
     def change_pill(x: float) -> str:
         return pill(pct(x), "up" if x >= 0 else "down") if pd.notna(x) else ""
+
+    left, right = st.columns([1.2, 2], gap="small")
+    wl = left.container(key="card_watch")
+    with wl:
+        title("list", "Your stocks and their links")
+        st.selectbox(
+            "Add a stock",
+            sorted(NAMES),
+            index=None,
+            format_func=label,
+            placeholder="Add any company on the map",
+            label_visibility="collapsed",
+            key="stock_add",
+            on_change=add_stock,
+        )
+    if not watch:
+        with wl:
+            st.info("Add a stock to start, or sign in with your holdings.")
+        st.stop()
+    if ss.get("stock_sel") not in watch:
+        ss["stock_sel"] = watch[0]
+
+    @st.fragment(run_every="60s")
+    def watch_list() -> None:
+        try:
+            b = board(tuple(watch))
+        except Exception as e:  # Yahoo down or rate-limited: keep the app usable
+            st.error(f"Could not fetch prices: {e}")
+            return
+        b = b.set_index("ticker").reindex(watch)
+        b = b[b["price"].notna()].reset_index()
+        child = {x: c for x, _, c in rows}
+        view = pd.DataFrame(
+            {
+                "stock": [("↳ " if child[x] else "") + short(x) for x in b["ticker"]],
+                "change": [pct(x) for x in b["change_pct"]],
+                "today": b["spark"],
+                "why it's here": [role[x] for x in b["ticker"]],
+            }
+        )
+        sty = view.style.map(
+            lambda v: (
+                f"color: {charts.UP if v.startswith('+') else charts.DOWN}; font-weight: 600"
+                if isinstance(v, str) and v[:1] in "+-"
+                else ""
+            ),
+            subset=["change"],
+        ).map(lambda v: "font-weight: 700" if not v.startswith("↳") else "", subset=["stock"])
+        ev = st.dataframe(
+            sty,
+            hide_index=True,
+            width="stretch",
+            height=min(36 * len(view) + 40, 680),
+            on_select="rerun",
+            selection_mode="single-row",
+            key=f"watch_df_{len(watch)}",  # list changed: selection starts fresh
+            column_config={
+                "today": st.column_config.LineChartColumn("today", width="small"),
+            },
+        )
+        if ev.selection.rows:
+            pick = b["ticker"].iloc[ev.selection.rows[0]]
+            if pick != ss.get("watch_pick"):  # a new click (not a kept selection)
+                ss["watch_pick"] = pick
+                if pick != ss["stock_sel"]:  # the chart and everything below follow it
+                    ss["stock_sel"] = pick
+                    st.rerun(scope="app")
+        st.caption(
+            "Bold = your stocks; ↳ = the firms most likely to pass a shock to them. If a "
+            "linked firm moves hard and yours has not yet, that is a ripple to watch. Click "
+            "a row for its chart."
+        )
+
+    with wl:
+        watch_list()
 
     @st.fragment(run_every="60s")
     def stocks_view() -> None:
@@ -885,54 +1032,9 @@ elif page == "stocks":
         except Exception as e:  # Yahoo down or rate-limited: keep the app usable
             st.error(f"Could not fetch prices: {e}")
             return
-        b = b.set_index("ticker").reindex(watch).dropna(subset=["price"]).reset_index()
-        left, right = st.columns([1.25, 2], gap="small")
-        with left, st.container(key="card_watch", height="stretch"):
-            title("list", "Watchlist")
-            view = pd.DataFrame(
-                {
-                    "symbol": [short(x) for x in b["ticker"]],
-                    "today": b["spark"],
-                    "price": [
-                        f"{cur(x)}{p:,.2f}" for x, p in zip(b["ticker"], b["price"], strict=True)
-                    ],
-                    "change": [pct(x) for x in b["change_pct"]],
-                }
-            )
-            sty = view.style.map(
-                lambda v: (
-                    f"color: {charts.UP if v.startswith('+') else charts.DOWN}; font-weight: 600"
-                    if isinstance(v, str) and v[:1] in "+-"
-                    else ""
-                ),
-                subset=["change"],
-            )
-            ev = st.dataframe(
-                sty,
-                hide_index=True,
-                width="stretch",
-                height=min(38 * len(view) + 40, 640),
-                on_select="rerun",
-                selection_mode="single-row",
-                key=f"watch_df_{len(watch)}",  # list changed: selection starts fresh
-                column_config={
-                    "today": st.column_config.LineChartColumn("today", width="small"),
-                },
-            )
-            if ev.selection.rows:
-                pick = b["ticker"].iloc[ev.selection.rows[0]]
-                if pick != ss.get("watch_pick"):  # a new click (not a kept selection)
-                    ss["watch_pick"] = pick
-                    if pick != ss["stock_sel"]:  # the chart and summary below follow it
-                        ss["stock_sel"] = pick
-                        st.rerun(scope="app")
-            st.caption(
-                "Your holdings first, then the firms most strongly linked to them. Click a "
-                "row to open it."
-            )
         tk = ss["stock_sel"]
         row = b.set_index("ticker").loc[tk] if tk in set(b["ticker"]) else None
-        with right, st.container(key="card_stock", height="stretch"):
+        with st.container(key="card_stock", height="stretch"):
             html(
                 pill(short(tk), "lime")
                 + pill(MARKET_NAME[plain.market_of(tk)], "ghost")
@@ -961,19 +1063,51 @@ elif page == "stocks":
                 label_visibility="collapsed",
             )
             s = price_history(tk, rng)
+            v = vol_of(tk) / 100
+            q = CALIB.get(plain.market_of(tk), portfolio.NORMAL)["stock"]
+            wk = v * 5**0.5
+            size = (
+                {"day": v, "typical": q["q68"] * wk, "bad": -q["q05"] * wk} if pd.notna(v) else None
+            )
             if len(s) > 1:
                 base = (
                     row["prev_close"] if rng == "1D" and pd.notna(row["prev_close"]) else s.iloc[0]
                 )
                 st.altair_chart(
-                    charts.price_area(s, float(base), rng in ("1D", "5D")),
+                    charts.price_area(
+                        s, float(base), rng in ("1D", "5D"), size if rng != "5D" else None
+                    ),
                     width="stretch",
                     theme=None,
                 )
                 ch = 100 * (s.iloc[-1] / base - 1)
                 st.caption(
-                    f"{rng}: {pct(ch)} · dashed line = "
+                    f"{rng}: {pct(ch)} · dashed grey line = "
                     + ("previous close" if rng == "1D" else "price at the start of the range")
+                )
+            if size:
+                today = row["change_pct"]
+                mult = abs(today) / (100 * v) if pd.notna(today) and v else float("nan")
+                held = t.set_index("ticker")["value"].get(tk) if len(t) else None
+                mk = plain.market_of(tk)
+                money = (
+                    f" On your {plain.money(abs(held), mk)}: typical week "
+                    f"±{plain.money(abs(held) * size['typical'], mk)}, bad week "
+                    f"{plain.money(-abs(held) * size['bad'], mk)}."
+                    if held
+                    else ""
+                )
+                html(
+                    '<div class="r-tile" style="background:#f4f8ec;margin:4px 0 10px">'
+                    f"<b>Size of the move.</b> Today {pct(today)}"
+                    + (f" = <b>{mult:.1f}×</b> a normal day" if pd.notna(mult) else "")
+                    + f" (normal day ±{100 * v:.1f}%; Ripple calls 2× a big move). "
+                    f"Next week: typical ±{100 * size['typical']:.1f}%, bad week "
+                    f"-{100 * size['bad']:.1f}% (1 week in 20).{money}</div>"
+                )
+                st.caption(
+                    "1D shows the normal-day range and big-move lines; 1M and longer show the "
+                    "next week's typical range (green) and bad-week level (red, dashed)."
                 )
             try:
                 k = quotes.stats(ohlc(tk))
@@ -1041,7 +1175,8 @@ elif page == "stocks":
                     unsafe_allow_html=True,
                 )
 
-    stocks_view()
+    with right:
+        stocks_view()
 
     # Below the self-refreshing part, so the pro chart keeps your drawings between refreshes.
     tk = ss["stock_sel"]
@@ -1262,10 +1397,17 @@ elif page == "event":
             st.markdown(
                 f"**{name(tk)}** is {plain.move_text(s0)} in the session of {lv['as_of'].iloc[0]}."
             )
-        if pd.Timestamp(lv["as_of"].iloc[0]).date() < day:
+        sd0 = SIGMA.get(tk)
+        if pd.notna(s0) and sd0 and abs(s0) < 2 * sd0:
             st.info(
-                f"The market has not traded since this news (latest session "
-                f"{lv['as_of'].iloc[0]}): its effect shows from the next session. Below is the "
+                f"{short(tk)}'s move is normal-sized ({abs(s0) / sd0:.1f}× a normal day; Ripple "
+                "counts 2× as a big move), so nothing big is spreading from it right now. The "
+                "table shows its linked firms today, as a baseline."
+            )
+        elif pd.Timestamp(lv["as_of"].iloc[0]).date() < day:
+            st.info(
+                f"The market has not traded since then (latest session "
+                f"{lv['as_of'].iloc[0]}): any effect shows from the next session. Below is the "
                 "latest session, as a baseline."
             )
         rows = []

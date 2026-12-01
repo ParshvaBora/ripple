@@ -32,7 +32,11 @@ def radar(
     """Rows: who reports, when, and which of your holdings it touches (itself or a
     direct link). links: src, peer, relation. dates: ticker, date."""
     today = pd.Timestamp(today).normalize()
-    d = dates[(dates["date"] >= today) & (dates["date"] <= today + pd.Timedelta(days=days))]
+    when = pd.to_datetime(dates["date"], errors="coerce")
+    if getattr(when.dt, "tz", None) is not None:
+        when = when.dt.tz_localize(None)
+    d = dates.assign(date=when)
+    d = d[(d["date"] >= today) & (d["date"] <= today + pd.Timedelta(days=days))]
     rows = []
     for t, day in zip(d["ticker"], d["date"], strict=True):
         if t in book:
@@ -41,5 +45,6 @@ def radar(
         for p, rel in zip(lk["peer"], lk["relation"], strict=True):
             rows.append({"date": day, "reports": t, "holding": p, "how": rel.replace("_", " ")})
     out = pd.DataFrame(rows, columns=["date", "reports", "holding", "how"])
+    out["date"] = pd.to_datetime(out["date"])  # an empty frame would be object dtype
     out["days_away"] = (out["date"] - today).dt.days
     return out.drop_duplicates(["reports", "holding"]).sort_values(["date", "holding"])

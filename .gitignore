@@ -15,3 +15,4 @@ _site/
 .quarto/
 graph/embeddings_*.npy
 graph/*.batch.json
+.streamlit/secrets.toml

@@ -123,14 +123,15 @@ def exposure(linked: pd.DataFrame, ticker: str, book: pd.DataFrame) -> pd.DataFr
 
 def live_moves(tickers: list[str], index: str) -> pd.DataFrame:
     """Latest session's % move and move vs the index, from Yahoo (delayed ~15 minutes;
-    the market-relative move assumes beta = 1)."""
-    import yfinance as yf
+    the market-relative move assumes beta = 1). Built on the intraday quotes board, because
+    Yahoo's daily bar for the current session often arrives late or empty (which showed
+    every move as n/a)."""
+    from ripple.monitor import quotes
 
-    px = yf.download(
-        [*tickers, index], period="5d", interval="1d", progress=False, auto_adjust=True
-    )["Close"]
-    ch = px.pct_change().iloc[-1] * 100
+    b = quotes.board([*tickers, index]).set_index("ticker")
+    ch = b["change_pct"]
     out = pd.DataFrame({"ticker": tickers, "day_pct": [ch.get(t, np.nan) for t in tickers]})
     out["vs_index_pct"] = out["day_pct"] - ch.get(index, np.nan)
-    out["as_of"] = str(px.index[-1].date())
+    at = pd.to_datetime(b["as_of"].get(tickers[0], b["as_of"].max()))
+    out["as_of"] = str(pd.Timestamp(at).date())
     return out

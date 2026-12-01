@@ -107,3 +107,19 @@ def test_performance_strip_uses_live_price():
     d.iloc[-1] = float("nan")  # today's daily bar not in yet
     p = quotes.performance(d, None, last=110.0, day=idx[-1].date())
     assert abs(p["5D"] - 10) < 1e-9 and abs(p["1Y"] - 10) < 1e-9
+
+
+def test_results_radar_handles_no_upcoming_dates():
+    import pandas as pd
+
+    from ripple.monitor import earnings
+
+    links = pd.DataFrame({"src": ["MSFT"], "peer": ["AAPL"], "relation": ["peer"]})
+    today = pd.Timestamp("2026-12-01")
+    empty = earnings.radar(["AAPL"], links, pd.DataFrame(columns=["ticker", "date"]), today)
+    assert empty.empty and "days_away" in empty
+    far = pd.DataFrame({"ticker": ["MSFT"], "date": [pd.Timestamp("2027-06-01")]})
+    assert earnings.radar(["AAPL"], links, far, today).empty
+    tz = pd.DataFrame({"ticker": ["MSFT"], "date": [pd.Timestamp("2026-12-10", tz="UTC")]})
+    r = earnings.radar(["AAPL"], links, tz, today)
+    assert list(r["days_away"]) == [9] and r["holding"].iloc[0] == "AAPL"

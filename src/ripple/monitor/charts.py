@@ -281,13 +281,75 @@ def skill_lines(long: pd.DataFrame) -> alt.LayerChart:
 UP, DOWN = "#3E8E1F", "#C8371F"
 
 
-def price_area(s: pd.Series, base: float, intraday: bool) -> alt.LayerChart:
+def price_area(
+    s: pd.Series, base: float, intraday: bool, size: dict | None = None
+) -> alt.LayerChart:
     """Apple-Stocks-style price chart: line + soft area, green if above `base` (the
     previous close for 1D, the range's first price otherwise), dashed base line, hover
-    crosshair with the price."""
+    crosshair with the price.
+
+    `size` puts Ripple's move sizes on the chart (fractions, e.g. 0.024):
+      day      normal daily move (1 sd). 1D charts shade the normal-day range around the
+               previous close and draw the big-move lines at 2x (Ripple's big move).
+      typical, bad   next-week typical swing and bad-week loss. Longer ranges get a
+               cone over the next week from the last price: typical range shaded, the
+               bad-week level dashed."""
     col = UP if s.iloc[-1] >= base else DOWN
     d = pd.DataFrame({"t": s.index.tz_localize(None) if s.index.tz else s.index, "p": s.values})
-    lo, hi = float(min(d["p"].min(), base)), float(max(d["p"].max(), base))
+    last_t, last_p = d["t"].iloc[-1], float(d["p"].iloc[-1])
+    levels = [float(d["p"].min()), float(d["p"].max()), base]
+    extra = []  # layers drawn under the price
+    labels = []  # (y, text, colour)
+    t_end = last_t
+    if size and intraday and size.get("day"):
+        v = size["day"]
+        levels += [base * (1 - 2 * v), base * (1 + 2 * v)]
+        t0 = d["t"].iloc[0]
+        band = pd.DataFrame(
+            {"t0": [t0], "t1": [last_t], "lo": [base * (1 - v)], "hi": [base * (1 + v)]}
+        )
+        extra.append(
+            alt.Chart(band)
+            .mark_rect(color=TRACK, opacity=0.55)
+            .encode(x="t0:T", x2="t1:T", y="lo:Q", y2="hi:Q")
+        )
+        big = pd.DataFrame({"y": [base * (1 + 2 * v), base * (1 - 2 * v)]})
+        extra.append(
+            alt.Chart(big)
+            .mark_rule(color=STATUS["watch"], strokeDash=[6, 4], strokeWidth=1.5)
+            .encode(y="y:Q")
+        )
+        labels += [
+            (base * (1 + 2 * v), f"big move +{200 * v:.1f}%", STATUS["watch"]),
+            (base * (1 - 2 * v), f"big move -{200 * v:.1f}%", STATUS["watch"]),
+            (base * (1 + v), f"normal day ±{100 * v:.1f}%", MUTED),
+        ]
+    elif size and not intraday and size.get("typical"):
+        tp, bad = size["typical"], size.get("bad")
+        span = (d["t"].iloc[-1] - d["t"].iloc[0]) / 12  # the cone takes ~1/12 of the width
+        t_end = last_t + max(span, pd.Timedelta(days=7))
+        cone = pd.DataFrame(
+            {"t0": [last_t], "t1": [t_end], "lo": [last_p * (1 - tp)], "hi": [last_p * (1 + tp)]}
+        )
+        levels += [last_p * (1 - tp), last_p * (1 + tp)]
+        extra.append(
+            alt.Chart(cone)
+            .mark_rect(color=LIME, opacity=0.35)
+            .encode(x="t0:T", x2="t1:T", y="lo:Q", y2="hi:Q")
+        )
+        labels.append((last_p * (1 + tp), f"next week ±{100 * tp:.1f}%", DEEP, last_t))
+        if bad:
+            levels.append(last_p * (1 - bad))
+            seg = pd.DataFrame({"t0": [last_t], "t1": [t_end], "y": [last_p * (1 - bad)]})
+            extra.append(
+                alt.Chart(seg)
+                .mark_rule(color=STATUS["in path"], strokeDash=[6, 4], strokeWidth=1.5)
+                .encode(x="t0:T", x2="t1:T", y="y:Q")
+            )
+            labels.append(
+                (last_p * (1 - bad), f"bad week -{100 * bad:.1f}%", STATUS["in path"], last_t)
+            )
+    lo, hi = min(levels), max(levels)
     pad = (hi - lo) * 0.08 or hi * 0.01
     y = alt.Y(
         "p:Q",
@@ -298,6 +360,7 @@ def price_area(s: pd.Series, base: float, intraday: bool) -> alt.LayerChart:
     x = alt.X(
         "t:T",
         title=None,
+        scale=alt.Scale(domain=[d["t"].iloc[0], t_end]) if t_end != last_t else alt.Undefined,
         axis=alt.Axis(
             format="%H:%M" if intraday else "%d %b %y", labelOverlap=True, grid=False, tickCount=6
         ),
@@ -343,4 +406,20 @@ def price_area(s: pd.Series, base: float, intraday: bool) -> alt.LayerChart:
         .encode(opacity=alt.condition(hover, alt.value(0.6), alt.value(0)))
         .transform_filter(hover)
     )
-    return (area + rule + cross + pts).properties(height=340)
+    texts = []
+    for yv, tx, c, *at in labels:  # at = [time] to place the label by the cone
+        lab = pd.DataFrame({"y": [yv], "txt": [tx], "t": at or [d["t"].iloc[0]]})
+        texts.append(
+            alt.Chart(lab)
+            .mark_text(
+                align="right" if at else "left",
+                baseline="bottom",
+                dx=-4 if at else 4,
+                dy=-2,
+                fontSize=11,
+                fontWeight=600,
+                color=c,
+            )
+            .encode(y="y:Q", text="txt:N", x="t:T")
+        )
+    return alt.layer(*extra, area, rule, cross, pts, *texts).properties(height=340)

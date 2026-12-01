@@ -93,3 +93,42 @@ make sec-ciks
 ```
 The app then lists each US stock's latest 10-K / 10-Q / 8-K with plain-words labels and
 warning flags. `make restatement-count` reruns the restatement-feasibility count.
+
+## 6. Google sign-in (private lists per person)
+Without sign-in, a visitor's holdings live only in their browser tab (nothing is saved on
+the server, so no one else can see them). With Google sign-in, each person's list is
+saved under their account and comes back next time. You need a Google OAuth client:
+
+1. https://console.cloud.google.com → create a project (e.g. "Ripple").
+2. **APIs & Services → OAuth consent screen** → External → app name "Ripple", your
+   support e-mail → scopes `openid`, `email`, `profile` → add yourself (and testers) as
+   test users, or publish the app.
+3. **Credentials → Create credentials → OAuth client ID → Web application.** Authorised
+   redirect URIs (both):
+   - `https://<your-app>.streamlit.app/oauth2callback`
+   - `http://localhost:8501/oauth2callback`
+4. Copy the client ID and secret. Make a cookie secret:
+   ```
+   python -c "import secrets; print(secrets.token_hex(32))"
+   ```
+5. Streamlit Cloud → your app → **Settings → Secrets** (plain keys first, then the table):
+   ```
+   RIPPLE_HOSTED = "1"
+
+   [auth]
+   redirect_uri = "https://<your-app>.streamlit.app/oauth2callback"
+   cookie_secret = "<the hex string>"
+   client_id = "<...>.apps.googleusercontent.com"
+   client_secret = "<...>"
+   server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+   ```
+   Locally, put the same `[auth]` block (with the localhost redirect URI) in
+   `.streamlit/secrets.toml`, which is gitignored.
+
+The welcome page then shows **Continue with Google**. Any e-mail address (not only
+Google accounts) works the same way through an OpenID Connect provider with e-mail
+sign-in, such as Auth0 or Microsoft: swap the `[auth]` values for that provider's.
+
+**Limit:** Streamlit Community Cloud has no permanent disk. Saved lists survive normal
+use but can be lost when the app is rebooted or rebuilt; durable storage would need a
+small database (e.g. Supabase or Firestore), not added yet.
