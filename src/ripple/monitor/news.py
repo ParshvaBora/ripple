@@ -32,17 +32,41 @@ def _parse(item: dict) -> dict | None:
     }
 
 
+# A one-word company name ("Humana", "Corning", "Halliburton") is also a word, a town or a
+# surname, so a headline that names the firm only that way must also read like business
+# news. Off-topic and low-value patterns (obituaries, 13F holding filler) are dropped.
+BUSINESS = re.compile(
+    r"(?i)\b(shares?|stocks?|earnings|results?|profit|loss|revenue|sales|quarter(ly)?|q[1-4]|"
+    r"fy\d*|h[12]|dividend|ceo|cfo|chairman|board|deal|acqui\w*|merger|stake|order|contract|"
+    r"plant|launch\w*|analysts?|target|upgrade\w*|downgrade\w*|rating|guidance|outlook|"
+    r"forecast|investors?|ipo|buyback|layoffs?|lawsuit|fine[sd]?|probe|regulator\w*|sebi|sec|"
+    r"nyse|nasdaq|nse|bse|crore|lakh|billion|million|tariffs?|supply|customers?|project|"
+    r"partnership|production|output|capacity|price[sd]?|demand|growth|market|unit|subsidiary|"
+    r"insurer|bank|plans?|cuts?|raises?|jobs?|expan\w*|sells?|buys?)\b"
+)
+OFF_TOPIC = re.compile(
+    r"(?i)(obituar|funeral|\bfoundation\b|shares (acquired|sold|bought) by|"
+    r"(increases|decreases|boosts|trims|lowers|raises) (its )?(holdings|stake|position)|"
+    r"insider trades|stock forecasts?|live price|latest updates)"
+)
+
+
 def relevant(title: str, ticker: str, names: list[str]) -> bool:
-    """The headline names the firm (any name variant, as a capitalised word: "Intel" but
-    not "latest intel") or its ticker symbol."""
+    """The headline is about the firm: it names it by its ticker (exact case), by a
+    multi-word name, or by a one-word name in a business context (a capitalised word:
+    "Intel" but not "latest intel"); off-topic and holdings-filler headlines are dropped."""
 
     def word(w):
         return re.search(rf"(?<![A-Za-z]){re.escape(w)}(?![A-Za-z])", title) is not None
 
+    if OFF_TOPIC.search(title):
+        return False
     base = ticker.split(".")[0]
     if len(base) >= 2 and word(base):
         return True
-    return any(len(n) >= 4 and word(n) for n in names)
+    if any(" " in n and word(n) for n in names):
+        return True
+    return any(len(n) >= 4 and word(n) for n in names) and bool(BUSINESS.search(title))
 
 
 def pick(items: list[dict], day: str, ticker: str = "", names=(), k: int = 3) -> pd.DataFrame:

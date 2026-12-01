@@ -1,0 +1,91 @@
+/* Ripple look (design/ inspirations): warm grey page, white rounded cards, lime + deep
+   green accents, black sidebar, big numbers, pill buttons. Cards are st.container(key=...)
+   whose key starts with card_, lime_, dark_, yellow_, pink_, blue_ or olive_. */
+:root {
+  --ink: #111111; --muted: #6f6f68; --page: #f1f1ec; --card: #ffffff; --track: #e6e6df;
+  --lime: #b5e36f; --lime-soft: #dff2bf; --deep: #21420f; --red: #c8371f; --amber: #c98a0b;
+  --yellow: #f3d56b; --pink: #f2bfd9; --blue: #c3d2f2; --olive: #a7b56c;
+}
+.block-container { padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1320px; }
+header[data-testid="stHeader"] { background: transparent; }
+h1, h2, h3 { letter-spacing: -0.02em; }
+
+/* ---- cards ---- */
+[class*="st-key-card_"], [class*="st-key-lime_"], [class*="st-key-dark_"],
+[class*="st-key-yellow_"], [class*="st-key-pink_"], [class*="st-key-blue_"],
+[class*="st-key-olive_"] {
+  background: var(--card); border-radius: 28px; padding: 22px 24px 20px;
+  box-shadow: 0 1px 0 rgba(17, 17, 17, 0.03);
+}
+[class*="st-key-lime_"] { background: var(--lime); }
+[class*="st-key-yellow_"] { background: var(--yellow); }
+[class*="st-key-pink_"] { background: var(--pink); }
+[class*="st-key-blue_"] { background: var(--blue); }
+[class*="st-key-olive_"] { background: var(--olive); }
+[class*="st-key-dark_"] { background: var(--ink); color: #f1f1ec; }
+[class*="st-key-dark_"] p, [class*="st-key-dark_"] span, [class*="st-key-dark_"] li,
+[class*="st-key-dark_"] h1, [class*="st-key-dark_"] h2, [class*="st-key-dark_"] h3 { color: #f1f1ec; }
+[class*="st-key-row_"] { border-radius: 22px; background: var(--card); padding: 14px 18px; }
+[class*="st-key-row_"]:hover { box-shadow: 0 0 0 2px var(--lime) inset; }
+
+/* ---- text pieces ---- */
+.r-label { font-size: 0.92rem; color: var(--muted); font-weight: 500; margin: 0 0 2px; }
+.r-big { font-size: 3.1rem; line-height: 1.05; font-weight: 600; letter-spacing: -0.03em; margin: 2px 0 6px; }
+.r-mid { font-size: 2rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; }
+.r-title { font-size: 1.12rem; font-weight: 600; display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.r-icon { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--track);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; background: #fff; }
+.r-sub { color: var(--muted); font-size: 0.95rem; }
+.r-greet { font-size: 2.6rem; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; margin: 0; }
+.r-pill { display: inline-block; border-radius: 999px; padding: 3px 12px; font-size: 0.82rem;
+  font-weight: 600; background: var(--track); color: var(--ink); margin: 2px 4px 2px 0; white-space: nowrap; }
+.r-pill.lime { background: var(--lime); } .r-pill.deep { background: var(--deep); color: #fff; }
+.r-pill.red { background: #f8d9d3; color: var(--red); } .r-pill.amber { background: #f6e6c2; color: #8a5d00; }
+.r-pill.white { background: #fff; } .r-pill.ghost { background: transparent; border: 1px solid var(--track); }
+.r-tile { background: rgba(255, 255, 255, 0.55); border-radius: 18px; padding: 12px 14px; }
+.r-tile .r-label { color: #2e3a24; }
+.r-stat { color: var(--deep); font-weight: 700; font-size: 2.6rem; line-height: 1; letter-spacing: -0.03em; }
+.r-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 0;
+  border-bottom: 1px solid #efefe9; gap: 12px; }
+.r-row:last-child { border-bottom: none; }
+.r-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.r-brand { font-size: 1.9rem; font-weight: 700; letter-spacing: -0.04em; color: #fff; margin: 4px 0 18px; }
+.r-brand span { color: var(--lime); }
+
+/* ---- buttons: pills ---- */
+.stButton button, .stLinkButton a, .stDownloadButton button, .stFormSubmitButton button {
+  border-radius: 999px !important; font-weight: 600; padding: 0.45rem 1.1rem;
+}
+.stButton button[kind="primary"], .stLinkButton a[kind="primary"] { background: var(--deep); border-color: var(--deep); }
+.stButton button[kind="secondary"] { background: #fff; border: 1px solid var(--track); }
+
+/* ---- sidebar: black, menu as list ---- */
+section[data-testid="stSidebar"] [role="radiogroup"] { gap: 4px; }
+section[data-testid="stSidebar"] [role="radiogroup"] label {
+  padding: 9px 12px; border-radius: 14px; width: 100%; margin: 0; cursor: pointer;
+}
+section[data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) { display: none; }
+section[data-testid="stSidebar"] [role="radiogroup"] label:hover { background: #1e1e1e; }
+section[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+  background: #1e1e1e; box-shadow: inset 3px 0 0 var(--lime);
+}
+section[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) p { color: var(--lime); font-weight: 600; }
+section[data-testid="stSidebar"] .r-side-note { color: #a5a59e; font-size: 0.8rem; line-height: 1.35; }
+section[data-testid="stSidebar"] .stButton button { background: #1e1e1e; color: #f1f1ec; border: 1px solid #2c2c2c; }
+
+/* ---- widgets inside cards ---- */
+[data-testid="stDataFrame"] { border-radius: 16px; overflow: hidden; }
+[data-testid="stExpander"] details { border-radius: 18px; border: none; background: #fff; }
+[data-testid="stMetric"] { background: #fff; border-radius: 22px; padding: 14px 18px; }
+[role="tablist"] { gap: 6px; border: none; box-shadow: none; }
+[data-testid="stTab"] { border-radius: 999px; padding: 4px 14px; background: var(--page); }
+[data-testid="stTab"][aria-selected="true"] { background: var(--lime); }
+[data-testid="stTab"] .react-aria-SelectionIndicator { display: none; }
+
+/* Streamlit's markdown styles win over plain class rules: raise specificity */
+[data-testid="stMarkdownContainer"] p.r-greet { font-size: 2.6rem; font-weight: 600; line-height: 1.1; margin-bottom: 6px; }
+[data-testid="stMarkdownContainer"] p.r-sub, [data-testid="stMarkdownContainer"] .r-sub { font-size: 0.95rem; color: var(--muted); }
+[data-testid="stMarkdownContainer"] p.r-label { font-size: 0.92rem; margin-bottom: 2px; }
+[class*="st-key-dark_"] .r-pill.white, [class*="st-key-dark_"] .r-pill.lime { color: var(--ink); }
+[class*="st-key-dark_"] p.r-greet { color: #f1f1ec; }
+.r-pill.up { background: #dcefd2; color: #2c6a14; } .r-pill.down { background: #f8d9d3; color: #b02e18; }

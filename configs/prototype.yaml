@@ -70,6 +70,7 @@ monitor:
   app_dir: app_data
   first_eval_year: 2019            # walk-forward check of the pair evidence
   history_days: 800                # calendar days of prices the daily scan downloads
+  refit_cache_dir: data/raw_refit  # monthly refit's prices (study cache is never touched)
   recent_days: 5                   # trading days scanned for new shocks (catch-up)
   backfill_start: "2026-07-01"     # simulated alerts after the LLM cutoff (labelled)
   score_window: [1, 5]             # alert outcome: excess |SAR| on days 1-5

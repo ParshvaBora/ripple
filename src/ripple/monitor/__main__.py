@@ -1,13 +1,16 @@
 """`python -m ripple.monitor <step>`
 
 build     history -> per-link evidence, walk-forward check, replay data (app_data/)
+calibrate 5-day probability recalibration and money-band quantiles (app_data/{u}/)
 backfill  simulated alerts from monitor.backfill_start, evidence fitted before that date
 scan      daily: download recent prices, detect today's shocks, log alerts, score old ones
+refit     monthly: prices to today, refit the Hawkes model, 5-day calibration, money bands
 
 The Streamlit app reads only the files these steps write. All steps check GRAPH.lock.
 """
 
 import argparse
+import copy
 import json
 import os
 import sys
@@ -21,8 +24,18 @@ from ripple.feasibility import data, events
 from ripple.feasibility.config import load_config
 from ripple.graph import freeze, text
 from ripple.model import hawkes as hk
-from ripple.monitor import alerts, evidence, history, news, notify, plain, portfolio, risk
-from ripple.study.__main__ import build_graphs, prepare
+from ripple.monitor import (
+    alerts,
+    bands,
+    evidence,
+    history,
+    news,
+    notify,
+    plain,
+    portfolio,
+    risk,
+)
+from ripple.study.__main__ import build_graphs, load_prices, prepare
 
 PRE = 60  # baseline window needs 60 trading days before a shock
 
@@ -80,7 +93,7 @@ def read_log(cfg, u) -> pd.DataFrame | None:
     return pd.read_csv(p) if p.exists() else None
 
 
-def write_risk(cfg, u, mm, graph, log, names) -> pd.DataFrame:
+def write_risk(cfg, u, mm, graph, log, names, close=None) -> pd.DataFrame:
     """Tomorrow's ripple risk per firm, top drivers and chain status -> app_data/{u}/."""
     d = Path(cfg["monitor"]["app_dir"]) / u
     sar = mm["sar"]
@@ -88,6 +101,12 @@ def write_risk(cfg, u, mm, graph, log, names) -> pd.DataFrame:
     W = hk.layer_matrices(graph, list(sar.columns))
     r = risk.forecast(sar, W, params)
     r["sigma_pct"] = risk.sigma_pct(mm).reindex(r["ticker"]).to_numpy()
+    if close is not None:  # money figures: real daily returns (bands.py)
+        ret = close[list(sar.columns)].pct_change(fill_method=None)
+        r["vol_pct"] = 100 * bands.ewma_vol(ret).iloc[-1].reindex(r["ticker"]).to_numpy()
+        r["vol_1y_pct"] = 100 * ret.iloc[-252:].std().reindex(r["ticker"]).to_numpy()
+        ret.iloc[-300:].astype("float32").to_parquet(d / "returns.parquet", compression="zstd")
+    r["beta"] = mm["beta"].iloc[-1].reindex(r["ticker"]).to_numpy()
     r["name"] = r["ticker"].map(names)
     dr = risk.drivers(sar, W, params)
     txt = dr.groupby("ticker").apply(
@@ -107,8 +126,19 @@ def write_risk(cfg, u, mm, graph, log, names) -> pd.DataFrame:
     return r
 
 
+def calib_of(app: Path, markets) -> tuple[dict, dict]:
+    """bands.json and recent daily returns per market (written by calibrate / scan)."""
+    calib, rets = {}, {}
+    for u in markets:
+        if (app / u / "bands.json").exists():
+            calib[u] = json.loads((app / u / "bands.json").read_text())
+        if (app / u / "returns.parquet").exists():
+            rets[u] = pd.read_parquet(app / u / "returns.parquet")
+    return calib, rets
+
+
 def book_view(cfg, holdings_text: str):
-    """Portfolio table and summary from app_data/."""
+    """Portfolio table, summary and whole-book money figures from app_data/."""
     app = Path(cfg["monitor"]["app_dir"])
     risk_all = portfolio.markets_of(
         {u: pd.read_csv(app / u / "risk_today.csv") for u in cfg["universes"]}
@@ -116,7 +146,9 @@ def book_view(cfg, holdings_text: str):
     logs = [read_log(cfg, u) for u in cfg["universes"]]
     log = pd.concat([x for x in logs if x is not None], ignore_index=True)
     since = (pd.Timestamp(risk_all["as_of"].max()) - pd.Timedelta(days=7)).date().isoformat()
-    return portfolio.book(portfolio.read(holdings_text), risk_all, log, since)
+    calib, rets = calib_of(app, cfg["universes"])
+    t, summary = portfolio.book(portfolio.read(holdings_text), risk_all, log, since, calib)
+    return t, summary, portfolio.book_totals(t, rets, calib)
 
 
 def build(cfg, fcfg, u) -> pd.DataFrame:
@@ -139,6 +171,66 @@ def build(cfg, fcfg, u) -> pd.DataFrame:
     prep["mm"]["ar"].astype("float32").to_parquet(out / "ar.parquet", compression="zstd")
     print(f"[{u}] evidence for {len(pairs)} links from {len(h):,} link-shocks")
     return evidence.walk_forward(h, cfg["monitor"]["first_eval_year"]).assign(universe=u)
+
+
+def calibrate(cfg, fcfg, u) -> dict:
+    """Product calibration from full history (validated out of sample by `make evaluate`):
+    5-day probability recalibration -> hawkes.json; money-band quantiles -> bands.json."""
+    out = Path(cfg["monitor"]["app_dir"]) / u
+    prep = prepare(cfg, fcfg, u)
+    sar = prep["mm"]["sar"]
+    sar = sar[sar.index >= sar.dropna(how="all").index[0]]
+    firms = list(sar.columns)
+    g = pd.read_csv(Path(cfg["graph"]["dir"]) / f"llm_graph_{u}.csv")
+    params = risk.load(out / "hawkes.json")
+    params["platt_5d"] = risk.fit_platt(sar, hk.layer_matrices(g, firms), params)
+    risk.save(params, out / "hawkes.json")
+    close = load_prices(cfg["study"], u, [], "", refresh=False)  # cached by prepare
+    ret = close[firms].pct_change(fill_method=None)
+    ret = ret[ret.index >= sar.index[0]]
+    z = bands.standardised(ret)
+    q = bands.quantiles(z.to_numpy().ravel())
+    weeks = ret.index[:: bands.H]
+    s5 = bands.ewma_vol(ret) * bands.H**0.5
+    hit = (bands.forward(ret).abs() > q["q68"] * s5).where(z.notna()).loc[weeks]
+    ex = bands.exposure(prep["ev"], g[g["relation"] != "unrelated"], ret.index, firms)
+    exp = bands.exposed_widening(z, ex, hit)
+    # widen only if the out-of-sample acceptance test (T7, week-clustered) passed
+    res = Path(cfg["study"]["results_dir"]) / "product_tests.csv"
+    t7 = pd.read_csv(res) if res.exists() else pd.DataFrame(columns=["universe", "test"])
+    t7 = t7[(t7["universe"] == u) & (t7["test"] == "T7 weeks after a linked shock: typical week")]
+    oos = float(t7["z_clustered_by_week"].iloc[0]) if len(t7) else float("nan")
+    exp |= {"z_clustered_out_of_sample": oos}
+    if not oos > 2:
+        exp["factor"] = 1.0
+    out_b = {
+        "stock": q,
+        "book": bands.quantiles(bands.standardised(bands.random_books(ret)).to_numpy().ravel()),
+        "exposed": exp,
+        "fitted_on": f"{ret.index[0].date()}..{ret.index[-1].date()}",
+    }
+    (out / "bands.json").write_text(json.dumps(out_b, indent=1))
+    print(f"[{u}] calibrated: platt {params['platt_5d']}, bands {out_b}")
+    return out_b
+
+
+def refit(cfg, fcfg, u) -> None:
+    """Monthly expanding-window refit (the walk-forward tests refit yearly on all earlier
+    data; this keeps the live model on the same footing as new days arrive). Prices go to
+    a separate cache so the research dataset (study.end) is never overwritten."""
+    cfg = copy.deepcopy(cfg)
+    cfg["study"]["end"] = (date.today() + timedelta(days=1)).isoformat()
+    cfg["study"]["cache_dir"] = cfg["monitor"]["refit_cache_dir"]
+    out = Path(cfg["monitor"]["app_dir"]) / u
+    sar = prepare(cfg, fcfg, u, refresh=True)["mm"]["sar"]
+    sar = sar[sar.index >= sar.dropna(how="all").index[0]]
+    g = pd.read_csv(Path(cfg["graph"]["dir"]) / f"llm_graph_{u}.csv")
+    old = risk.load(out / "hawkes.json")
+    params = risk.fit_params(sar, hk.layer_matrices(g, list(sar.columns)))
+    params["platt_5d"] = old.get("platt_5d")  # replaced by calibrate() below
+    risk.save(params, out / "hawkes.json")
+    calibrate(cfg, fcfg, u)
+    print(f"[{u}] refit: {old['fitted_on']} -> {params['fitted_on']}")
 
 
 def backfill(cfg, fcfg, u) -> None:
@@ -226,7 +318,7 @@ def scan(cfg, fcfg, u) -> None:
 
     # 5. ripple risk for tomorrow (typed graph Hawkes) + live chain status
     names = firms.set_index("ticker")["name"].to_dict()
-    write_risk(cfg, u, mm, monitor_graph(cfg, u), log, names)
+    write_risk(cfg, u, mm, monitor_graph(cfg, u), log, names, close)
 
     # 6. recent moves in plain language (size vs the market, how rare) for app + digest
     hist = mm["ar"]
@@ -249,15 +341,58 @@ def scan(cfg, fcfg, u) -> None:
         "new_alerts": int(len(new)),
         "live_alerts_in_evidence": int(len(live)),
         "scanned_at": date.today().isoformat(),
+        "index_sd_pct": float(100 * close[ucfg["market_index"]].pct_change().iloc[-252:].std()),
     }
     (d / "scan_status.json").write_text(json.dumps(status, indent=1))
     print(f"[{u}] scan {status}")
     return new, all_news, names
 
 
+def run_intraday(cfg, fcfg, u, dry_run: bool, lookback_h: float) -> None:
+    """Market-hours check (ripple.monitor.intraday); sends only when something is new."""
+    import yfinance as yf
+
+    from ripple.monitor import intraday
+
+    d = Path(cfg["monitor"]["app_dir"]) / u
+    r = pd.read_csv(d / "risk_today.csv").set_index("ticker")
+    status = json.loads((d / "scan_status.json").read_text())
+    index = fcfg["universes"][u]["market_index"]
+    close = yf.download(
+        [*r.index, index], period="2d", interval="15m", progress=False, auto_adjust=True
+    )["Close"]
+    mwc = fcfg["events"]["market_wide_day"]
+    mw = mwc | {"index_abs": mwc["index_abs_sigma"] * status.get("index_sd_pct", 1.0) / 100}
+    beta = r["beta"] if "beta" in r else pd.Series(1.0, index=r.index)
+    shocks, market_wide = intraday.detect(
+        close, index, beta, r["sigma_pct"], pd.Timedelta(hours=lookback_h), mw
+    )
+    print(f"[{u}] intraday: {len(shocks)} new shocks, market-wide day: {market_wide}")
+    if market_wide or shocks.empty:
+        return
+    book = set()
+    if os.environ.get("RIPPLE_PORTFOLIO", "").strip():
+        h = portfolio.resolve(portfolio.read(os.environ["RIPPLE_PORTFOLIO"]), set(r.index))
+        book = set(h["covered"].dropna())
+    hits = intraday.touched(shocks, llm_directed(cfg, u, set(r.index)), book)
+    if book and hits.empty:
+        print(f"[{u}] intraday: nothing touches the book")
+        return
+    msg = intraday.text(shocks, hits, r["name"].to_dict(), u)
+    if msg is None:
+        return
+    if dry_run:
+        print(msg)
+        return
+    print(notify.send_telegram(msg))
+    print(notify.send_email(msg, "Ripple: shock during the session"))
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Ripple Exposure Monitor")
-    p.add_argument("step", choices=["build", "backfill", "scan"])
+    p.add_argument("step", choices=["build", "calibrate", "backfill", "scan", "intraday", "refit"])
+    p.add_argument("--market", choices=["sp500", "nifty200"], help="intraday: which market")
+    p.add_argument("--lookback", type=float, default=3.0, help="intraday: hours since last run")
     p.add_argument("--config", default="configs/prototype.yaml")
     p.add_argument("--notify", action="store_true", help="scan: send the Telegram/email digest")
     p.add_argument("--dry-run", action="store_true", help="scan: print the digest, send nothing")
@@ -270,6 +405,15 @@ def main(argv=None) -> int:
         ev = pd.concat([build(cfg, fcfg, u) for u in cfg["universes"]], ignore_index=True)
         ev.to_csv(Path(cfg["study"]["results_dir"]) / "p4_evidence_eval.csv", index=False)
         print(ev.round(3).to_string(index=False))
+    elif a.step == "intraday":
+        for u in [a.market] if a.market else cfg["universes"]:
+            run_intraday(cfg, fcfg, u, a.dry_run, a.lookback)
+    elif a.step == "calibrate":
+        for u in cfg["universes"]:
+            calibrate(cfg, fcfg, u)
+    elif a.step == "refit":
+        for u in cfg["universes"]:
+            refit(cfg, fcfg, u)
     elif a.step == "backfill":
         for u in cfg["universes"]:
             backfill(cfg, fcfg, u)
@@ -281,8 +425,8 @@ def main(argv=None) -> int:
             names = {k: v for r in res for k, v in r[2].items()}
             text = None
             if os.environ.get("RIPPLE_PORTFOLIO", "").strip():
-                t, summary = book_view(cfg, os.environ["RIPPLE_PORTFOLIO"])
-                text = notify.portfolio_digest(t, summary, new, nws, names)
+                t, summary, totals = book_view(cfg, os.environ["RIPPLE_PORTFOLIO"])
+                text = notify.portfolio_digest(t, summary, new, nws, names, totals)
                 if text is None:
                     print("portfolio: nothing elevated and no new shocks")
                     return 0

@@ -1,25 +1,28 @@
 """Portfolio view: today's ripple risk in the trader's own terms.
 
 A portfolio is "TICKER:VALUE" pairs (comma/space/newline separated), e.g.
-"AAPL:20000, HPQ:15000, TATASTEEL:50000", or a CSV with columns ticker,value.
-Indian tickers may omit ".NS". Values are in each stock's own currency; weights are
-computed within each market.
+"AAPL:20000, HPQ:15000, TATASTEEL:50000", or a CSV with columns ticker,value. Indian
+tickers may omit ".NS"; a negative value is a short. Values are in each stock's own
+currency; weights are computed within each market.
 
-Per holding:
+Per holding (every figure passes a pre-registered out-of-sample test, docs/DECISIONS.md):
   p_1d / multiple   chance of a large move tomorrow, and vs this stock's usual chance
-  direct exposure   recent shocks in firms the LLM graph links directly to the holding,
-                    with the validated expected extra movement over the next 5 days
-  weekly range      typical daily abnormal move, and the same scaled by that extra movement
-  trim              size cut that keeps the holding's risk flat this week (1 - 1/m)
+  p_5d              chance of one within 5 trading days (recalibrated)
+  typical / bad     money: typical week (+/-) and a 1-in-20 bad week's loss, from the
+                    position's real return (market included); widened when a directly
+                    linked firm was just shocked, where that was shown to matter (S&P)
+  trim              volatility targeting: cut that brings the holding back to its
+                    usual (1-year) volatility, when it is swinging more than usual
+  direct exposure   recent shocks in firms the LLM graph links directly to the holding
 """
 
 import re
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from ripple.monitor import plain
-from ripple.monitor.propagation import swing
+from ripple.monitor import bands, plain
 
 PATH_MULTIPLE = 1.5  # "in the ripple's path" if tomorrow's risk >= 1.5x usual
 WATCH_MULTIPLE = 1.2
@@ -56,11 +59,30 @@ def resolve(holdings: pd.DataFrame, universe: set[str]) -> pd.DataFrame:
     return h
 
 
+NORMAL = {"stock": {"q68": 1.0, "q05": -1.645}, "book": {"q68": 1.0, "q05": -1.645}}
+
+
+def strength(alerts: pd.DataFrame, market: str, x: float) -> str:
+    """Stronger / typical / weaker link by tercile of the link evidence (S&P only: the
+    ranking held out of sample there, not in India; acceptance test T5)."""
+    if market != "sp500" or alerts.empty or pd.isna(x):
+        return ""
+    e = alerts.loc[alerts["universe"] == market, "expected_pct"]
+    lo, hi = e.quantile([1 / 3, 2 / 3])
+    return "stronger link" if x >= hi else "weaker link" if x < lo else "typical link"
+
+
 def book(
-    holdings: pd.DataFrame, risk: pd.DataFrame, alerts: pd.DataFrame, since: str
+    holdings: pd.DataFrame,
+    risk: pd.DataFrame,
+    alerts: pd.DataFrame,
+    since: str,
+    calib: dict | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Per-holding risk table and a book summary. `risk` is risk_today rows (all markets);
-    `alerts` the alert log (all markets); direct exposure uses live alerts since `since`."""
+    `alerts` the alert log (all markets); direct exposure uses live alerts since `since`;
+    `calib` market -> bands.json (quantiles; normal ones if missing)."""
+    calib = calib or {}
     h = resolve(holdings, set(risk["ticker"]))
     cov = h.dropna(subset=["covered"]).merge(
         risk, left_on="covered", right_on="ticker", suffixes=("_user", "")
@@ -70,16 +92,18 @@ def book(
     for r in cov.itertuples():
         d = a[a["peer"] == r.covered] if len(a) else a
         best = d.sort_values("expected_pct", ascending=False).head(1)
-        pct = max(float(best["expected_pct"].iloc[0]), 0.0) if len(best) else 0.0
-        m = 1 + pct / 100
-        # in path: tomorrow's risk clearly elevated, or a direct link was shocked and the
-        # risk has not faded below usual; watch: mildly elevated, or a faded direct link
         if r.multiple >= PATH_MULTIPLE or (len(d) and r.multiple >= 1.0):
             status = "in path"
         elif r.multiple >= WATCH_MULTIPLE or len(d):
             status = "watch"
         else:
             status = "normal"
+        cb = calib.get(r.market, NORMAL)
+        widen = cb.get("exposed", {}).get("factor", 1.0) if len(d) else 1.0
+        vol = getattr(r, "vol_pct", np.nan)
+        vol = r.sigma_pct if pd.isna(vol) else vol
+        vol_1y = getattr(r, "vol_1y_pct", np.nan)
+        f = bands.figures(abs(r.value), vol / 100 * widen, cb["stock"])
         rows.append(
             {
                 "ticker": r.covered,
@@ -95,14 +119,17 @@ def book(
                 "direct_shocks": ", ".join(sorted(set(d["src"]))) if len(d) else "",
                 "direct_reason": best["reason"].iloc[0] if len(best) else "",
                 "direct_relation": best["relation"].iloc[0] if len(best) else "",
-                "extra_move_pct": pct,
+                "direct_strength": strength(
+                    alerts, r.market, best["expected_pct"].iloc[0] if len(best) else np.nan
+                ),
+                "widened_pct": 100 * (widen - 1),
                 "daily_move_pct": r.sigma_pct,
-                "daily_move_week_pct": r.sigma_pct * m,
-                "trim_pct": 100 * (1 - 1 / m),
-                "swing_usual": swing(r.value, r.sigma_pct)[0],
-                "swing_now": swing(r.value, r.sigma_pct, pct)[1],
-                "swing_usual_txt": plain.money(swing(r.value, r.sigma_pct)[0], r.market),
-                "swing_now_txt": plain.money(swing(r.value, r.sigma_pct, pct)[1], r.market),
+                "vol_pct": vol,
+                "typical": f["typical"],
+                "bad_week": f["bad_week"],
+                "typical_txt": plain.money(f["typical"], r.market),
+                "bad_week_txt": plain.money(f["bad_week"], r.market),
+                "trim_pct": max(0.0, 100 * (1 - vol_1y / vol)) if vol_1y > 0 else 0.0,
             }
         )
     t = pd.DataFrame(rows)
@@ -112,13 +139,10 @@ def book(
         "not_covered": sorted(h.loc[h["covered"].isna(), "ticker"]),
     }
     if len(t):
-        t["weight"] = t["value"] / t.groupby("market")["value"].transform("sum")
-        rw = t["weight"] * t["daily_move_pct"]
+        t["weight"] = t["value"] / t["value"].abs().groupby(t["market"]).transform("sum")
         summary |= {
             "in_path": int((t["status"] == "in path").sum()),
             "watch": int((t["status"] == "watch").sum()),
-            # risk-weighted average extra movement (ignores correlation: an approximation)
-            "book_extra_move_pct": float((rw * t["extra_move_pct"]).sum() / rw.sum()),
             "max_multiple_ticker": t.loc[t["multiple"].idxmax(), "ticker"],
         }
         order = {"in path": 0, "watch": 1, "normal": 2}
@@ -140,3 +164,22 @@ def chains_for(chains: pd.DataFrame, tickers: set[str]) -> pd.DataFrame:
 
 def markets_of(risk_by_market: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return pd.concat([r.assign(market=m) for m, r in risk_by_market.items()], ignore_index=True)
+
+
+def book_totals(t: pd.DataFrame, returns: dict, calib: dict | None = None) -> dict:
+    """Per market: the whole book's typical week and bad-week loss from its own daily
+    return (so holdings that offset each other count), and the sum of the holdings'
+    separate bad-week losses for comparison. returns: market -> daily returns frame."""
+    calib = calib or {}
+    out = {}
+    for mk, tm in t.groupby("market") if len(t) else []:
+        r = returns.get(mk)
+        gross = float(tm["value"].abs().sum())
+        if r is None or gross == 0:
+            continue
+        w = pd.Series(tm["value"].to_numpy() / gross, index=tm["ticker"]).groupby(level=0).sum()
+        series = bands.book_returns(r.reindex(columns=w.index), w)
+        vol = float(bands.ewma_vol(series).iloc[-1])
+        f = bands.figures(gross, vol, calib.get(mk, NORMAL)["book"])
+        out[mk] = f | {"sum_bad_week": float(tm["bad_week"].sum()), "gross": gross}
+    return out

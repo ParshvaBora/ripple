@@ -1,0 +1,36 @@
+name: Market-hours check
+
+# During each session: catch shocks before the close (about half of a linked firm's
+# reaction happens on the shock day). Prices from Yahoo, delayed ~15 minutes. Sends a
+# Telegram/email message only when a new shock touches the book (RIPPLE_PORTFOLIO).
+# Reads app_data/ from the last daily scan; commits nothing.
+on:
+  schedule:
+    - cron: "30 5,8 * * 1-5"    # India: 11:00 and 14:00 IST
+    - cron: "30 16,19 * * 1-5"  # US: 11:30 and 14:30 EST (12:30, 15:30 EDT)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install dependencies (locked)
+        run: uv sync --locked
+      - name: Check the open market
+        run: |
+          if [ "$(date -u +%H)" -lt 12 ]; then M=nifty200; else M=sp500; fi
+          uv run python -m ripple.monitor intraday --market "$M" --lookback 3
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          RIPPLE_PORTFOLIO: ${{ secrets.RIPPLE_PORTFOLIO }}

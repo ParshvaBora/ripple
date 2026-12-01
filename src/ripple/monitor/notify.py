@@ -15,8 +15,12 @@ from email.message import EmailMessage
 import pandas as pd
 import requests
 
+from ripple.monitor import plain
+
 UNAME = {"sp500": "S&P 500", "nifty200": "Nifty 200"}
-DISCLAIMER = "Analytics only, not investment advice. Expected movement is size, not direction."
+DISCLAIMER = (
+    "Analytics only, not investment advice. Ripple sizes risk; it does not predict direction."
+)
 
 
 def watchlist() -> set[str]:
@@ -62,7 +66,7 @@ def digest(new: pd.DataFrame, news: pd.DataFrame, names: dict, top: int = 5) -> 
         for r in g.head(top).itertuples():
             lines.append(
                 f"  → {html.escape(r.peer)} {html.escape(names.get(r.peer, ''))}: "
-                f"{r.relation}, {r.expected_pct:+.0f}% movement vs normal"
+                f"{str(r.relation).replace('_', ' ')}"
             )
         if len(g) > top:
             lines.append(f"  … and {len(g) - top} more linked firms")
@@ -76,6 +80,7 @@ def portfolio_digest(
     new: pd.DataFrame,
     news: pd.DataFrame,
     names: dict,
+    totals: dict | None = None,
     top_other: int = 3,
 ) -> str | None:
     """Book-first digest: holdings in the ripple's path (why, how big, money at risk),
@@ -89,8 +94,13 @@ def portfolio_digest(
     if len(t):
         lines.append(
             f"{summary['in_path']} in the ripple's path, {summary['watch']} to watch, of "
-            f"{summary['covered']} holdings covered. Book: about "
-            f"{summary['book_extra_move_pct']:+.1f}% extra movement expected this week."
+            f"{summary['covered']} holdings covered."
+        )
+    for mk, f in (totals or {}).items():
+        lines.append(
+            f"{'India' if mk == 'nifty200' else 'US'} book: typical week "
+            f"±{plain.money(f['typical'], mk)}; bad week (1 in 20) could lose "
+            f"{plain.money(f['bad_week'], mk)}."
         )
     for r in hot.itertuples():
         lines.append(
@@ -107,10 +117,15 @@ def portfolio_digest(
             )
         if r.drivers:
             lines.append(f"  driven by: {e(r.drivers)}")
-        if r.extra_move_pct > 0:
+        wid = f" (widened {r.widened_pct:.0f}% for the linked shock)" if r.widened_pct > 0 else ""
+        lines.append(
+            f"  money: typical week ±{e(r.typical_txt)}, bad week (1 in 20) could lose "
+            f"{e(r.bad_week_txt)}{wid}"
+        )
+        if r.trim_pct >= 5:
             lines.append(
-                f"  typical 5-day swing {e(r.swing_usual_txt)} → {e(r.swing_now_txt)} "
-                f"this week; to keep risk flat, trim ~{r.trim_pct:.0f}%"
+                f"  swinging more than usual: trim ~{r.trim_pct:.0f}% to bring it back to "
+                "its usual risk"
             )
     if len(new):
         own = set(t["ticker"]) if len(t) else set()

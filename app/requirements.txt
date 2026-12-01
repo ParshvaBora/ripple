@@ -1,0 +1,14 @@
+# Dependencies for the hosted app only (Streamlit Community Cloud reads this file first,
+# because it sits next to the entrypoint). The research pipeline (LLM graph, embeddings,
+# model fitting) runs locally / in GitHub Actions with the full pyproject.toml + uv.lock.
+streamlit==1.67.0
+altair==6.3.0
+pandas==3.1.1
+numpy==2.5.5
+pyarrow==26.0.1
+scipy==1.18.1
+pyyaml==6.0.4
+requests==2.34.2
+yfinance==1.8.0
+lxml==6.1.3
+pyvis==0.3.2

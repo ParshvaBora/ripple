@@ -8,7 +8,7 @@ For an event (a stock and a day, typically a headline), each directly linked fir
   expected     validated extra movement over the next 5 days for this link (evidence model)
   fades in     days until 90% of a shock's effect on this relation type has decayed, from
                the fitted typed Hawkes model
-and the trader's money at risk: the typical 5-day swing of the holding, usually and now.
+and which of the trader's holdings are exposed (money figures: ripple.monitor.bands).
 """
 
 import math
@@ -31,12 +31,6 @@ def fade_days(params: dict) -> dict[str, float]:
     sc = [f[k] for k in ("supplier_to_customer", "customer_to_supplier") if k in f]
     out["supply_chain"] = max(sc) if sc else np.nan
     return out
-
-
-def swing(value: float, sd_pct: float, extra_pct: float = 0.0) -> tuple[float, float]:
-    """Typical 5-day swing of a position (one standard deviation), usual and now."""
-    usual = value * sd_pct / 100 * math.sqrt(WINDOW)
-    return usual, usual * (1 + max(extra_pct, 0.0) / 100)
 
 
 def event(

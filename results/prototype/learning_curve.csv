@@ -1,0 +1,41 @@
+universe,test_year,train_to,model,loglik_per_firm_day
+sp500,2025,2018,"Hawkes, typed LLM graph",-0.20431264462478255
+sp500,2025,2018,"LightGBM, with graph",-0.20594539013288687
+sp500,2025,2020,"Hawkes, typed LLM graph",-0.2051060396453368
+sp500,2025,2020,"LightGBM, with graph",-0.20602486963983546
+sp500,2025,2022,"Hawkes, typed LLM graph",-0.204894350758562
+sp500,2025,2022,"LightGBM, with graph",-0.20609143139970634
+sp500,2025,2024,"Hawkes, typed LLM graph",-0.20460173208047389
+sp500,2025,2024,"LightGBM, with graph",-0.20581825992873032
+sp500,2025,2024,"Hawkes, typed LLM graph",-0.20460173208047389
+sp500,2025,2024,"LightGBM, with graph",-0.20581825992873032
+sp500,2026,2018,"Hawkes, typed LLM graph",-0.2604963658586602
+sp500,2026,2018,"LightGBM, with graph",-0.26077050927521495
+sp500,2026,2020,"Hawkes, typed LLM graph",-0.26032058608465614
+sp500,2026,2020,"LightGBM, with graph",-0.259820433059597
+sp500,2026,2022,"Hawkes, typed LLM graph",-0.2600297840769938
+sp500,2026,2022,"LightGBM, with graph",-0.2600382534617207
+sp500,2026,2024,"Hawkes, typed LLM graph",-0.25973629881409854
+sp500,2026,2024,"LightGBM, with graph",-0.2591131203210424
+sp500,2026,2025,"Hawkes, typed LLM graph",-0.2596096587815758
+sp500,2026,2025,"LightGBM, with graph",-0.2594134074300205
+nifty200,2025,2018,"Hawkes, typed LLM graph",-0.16132527263329463
+nifty200,2025,2018,"LightGBM, with graph",-0.16256529475722925
+nifty200,2025,2020,"Hawkes, typed LLM graph",-0.16108180104842607
+nifty200,2025,2020,"LightGBM, with graph",-0.16202609691922232
+nifty200,2025,2022,"Hawkes, typed LLM graph",-0.16083513976704727
+nifty200,2025,2022,"LightGBM, with graph",-0.16088465738024743
+nifty200,2025,2024,"Hawkes, typed LLM graph",-0.16084129069616512
+nifty200,2025,2024,"LightGBM, with graph",-0.15999002686648892
+nifty200,2025,2024,"Hawkes, typed LLM graph",-0.16084129069616512
+nifty200,2025,2024,"LightGBM, with graph",-0.15999002686648892
+nifty200,2026,2018,"Hawkes, typed LLM graph",-0.26370614793459346
+nifty200,2026,2018,"LightGBM, with graph",-0.2685763440245278
+nifty200,2026,2020,"Hawkes, typed LLM graph",-0.264049495863034
+nifty200,2026,2020,"LightGBM, with graph",-0.2649400244571852
+nifty200,2026,2022,"Hawkes, typed LLM graph",-0.26391574461873846
+nifty200,2026,2022,"LightGBM, with graph",-0.26405082076516323
+nifty200,2026,2024,"Hawkes, typed LLM graph",-0.2638537765546576
+nifty200,2026,2024,"LightGBM, with graph",-0.2634096898243821
+nifty200,2026,2025,"Hawkes, typed LLM graph",-0.26375925988460236
+nifty200,2026,2025,"LightGBM, with graph",-0.2632741854266925

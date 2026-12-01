@@ -626,3 +626,305 @@ than the same procedure without the graph? (Supports the product's "trim X%" gui
   saved to `data/private/holdings.csv` (gitignored). The daily cloud digest still reads
   holdings from the `RIPPLE_PORTFOLIO` secret, since a daily broker login cannot run
   unattended.
+
+## Product acceptance tests - pre-registered (written before any run)
+
+Standard forecast-evaluation and risk-backtest checks of the numbers a trader actually
+reads, run by `make evaluate` (`ripple.model.product_tests`), out of sample (each test
+year 2019-2026 uses a model fitted on earlier years only; the swing band uses the
+market model's lagged parameters, so it never sees the week it describes). Results go to
+`results/prototype/product_tests.csv` and `product_reliability.csv`.
+
+- **T1 "Chance of a big move tomorrow"** (typed graph Hawkes, |SAR| >= 2). Brier score,
+  Brier skill vs the firm's training-period rate and vs the no-graph Hawkes, ROC AUC
+  (typed vs no-graph, overall and per test year), expected calibration error (ECE, 10
+  equal-count bins), logistic calibration intercept and slope.
+  **Pass:** ECE <= 0.5 percentage points, slope in [0.8, 1.2], and typed AUC > no-graph
+  AUC overall and in at least 6 of 8 test years.
+- **T2 "Within 5 days"** (same model, decayed over 5 days with no new shocks, exactly as
+  the app computes it). Same metrics; outcome = any |SAR| >= 2 in the next 5 days.
+  **Pass:** ECE <= 1.0 pp and slope in [0.8, 1.2] (the no-new-shocks assumption should
+  make it under-forecast; reported either way).
+- **T3 "Typical 5-day swing" (money at risk)** = normal daily abnormal move x sqrt(5).
+  Per firm, non-overlapping 5-day windows: share of windows whose abnormal move exceeds
+  1x the band (nominal 31.7% if normal) and 2x the band (nominal 4.6%, the usual 95% VaR
+  level); Kupiec proportion-of-failures and Christoffersen independence tests per firm.
+  **Pass:** pooled exceedance within 2 pp of nominal at 1x and within 1 pp at 2x, and at
+  most 10% of firms reject Kupiec at 5% at 2x.
+- **T4 Real-money check of the same band** (diagnostic, reported either way): the band
+  above is for the move *vs the market*; the holding's value also moves with the market.
+  Same exceedance shares using the stock's raw 5-day return. A large excess means the
+  money shown understates what the position actually swings.
+- **T5 "Extra movement" after a linked shock** (the % shown per link, and the swing
+  "now" and trim built from it): simulated out-of-sample alerts (Jul-Nov 2026) and live
+  alerts; realised extra movement in % of the linked firm's own baseline vs the expected
+  %, overall and by tercile of expected %, SEs clustered by shock day.
+  **Pass:** realised extra > 0 (t > 2) and the top tercile's realised > the bottom's.
+- **Software:** full pytest suite, ruff, and every app page rendered headless in both
+  markets with no exception, with render time per page.
+- **Result (ran once, as registered).** (`results/prototype/product_tests.csv`,
+  `product_reliability.csv`, `product_extra_terciles.csv`; walk-forward 2019-2026, S&P
+  958k / Nifty 336k firm-days.)
+  - **T1 PASSES** in both markets: ECE 0.43 / 0.48 pp, calibration slope 1.11 / 1.10,
+    AUC 0.702 vs 0.700 without the graph (S&P; better in 8/8 years) and 0.675 vs 0.674
+    (Nifty; 6/8). The probability is honest, but the graph adds only ~0.002 AUC: almost
+    all of the ranking comes from the stock's own and the market's recent shocks. The
+    firm's training-period rate alone has AUC 0.47-0.48 (the threshold is per-firm, so
+    a stock's "usual chance" carries no information on its own).
+  - **T2 FAILS** on calibration: ECE 7.8 / 6.5 pp. The 5-day figure under-forecasts
+    (mean 13.9% vs 21.7% observed, S&P; 15.3% vs 21.7%, Nifty) because it assumes no new
+    shocks; ranking is fine (AUC 0.65 / 0.63, slope 0.89 / 0.87).
+  - **T3 FAILS**: the 1x swing is exceeded in 27.4% / 26.5% of weeks (nominal 31.7%) and
+    the 2x band in 6.5% / 6.0% (nominal 4.6%); 40% / 25% of firms reject Kupiec at 2x and
+    34% / 36% reject independence. Fat tails plus a slow-moving 1-year residual sd: the
+    typical swing is slightly wide, the extreme weeks are under-covered and cluster.
+  - **T4 (diagnostic): the money shown understates the position's real swing.** On raw
+    5-day returns the 2x band is exceeded in 10.1% / 9.0% of weeks (more than twice
+    nominal), because the band excludes the market's own move.
+  - **T5 FAILS**: after a linked shock, realised extra movement over the linked firm's
+    own baseline is +0.5% (t = 0.1) in the S&P and +2.9% (t = 0.8) in the Nifty, against
+    an expected 6.8% / 4.5% (Jul-Nov 2026 simulated alerts). The ranking holds in the S&P
+    (top minus bottom tercile +9.4 pp, t = 2.4), not in the Nifty (-1.6 pp, t = -0.4).
+    (Relative to random unlinked firms on the same days the S&P alerts still lead, as
+    the scorecard reports; the period's volatility fell overall.)
+  - **Software:** full suite and ruff pass; all 7 pages render headless in both markets
+    with no exception (first load 2.3 s, News 3.1 s with a cold feed, others <= 0.3 s).
+    Streamlit warns that `use_container_width` and `components.v1.html` are deprecated.
+
+## Product fixes, round 1 - pre-registered (written before any fix was run)
+
+The acceptance tests above stay the yardstick. Rules for fixing: each fix is a standard
+method named here in advance; anything it fits is fitted on years before the year it
+is scored on (walk-forward, as before); every attempt is reported, pass or fail; the
+tests are evaluated on the product's own code (the functions the scan and app call).
+
+- **5-day chance (T2).** v1: mean-field forward projection of the same fitted Hawkes
+  model (each day's expected events feed the next day's intensity through the self,
+  market and graph channels) instead of "no new shocks". v2, only if v1 still fails:
+  v1 plus logistic (Platt) recalibration fitted on the training years. Pass rule
+  unchanged (ECE <= 1.0 pp, slope in [0.8, 1.2]).
+- **Money at risk (T3 + T4 replaced by T3').** The figures shown become the position's
+  real 5-day move (raw return, market included): volatility = RiskMetrics EWMA (lambda
+  0.94) of daily returns; "typical week" = +/- q68 x vol x sqrt(5) and "bad week (1 in
+  20)" loss = q05 x vol x sqrt(5), where q68 / q05 are the empirical quantiles of
+  standardised 5-day returns pooled over all firms in the training years (filtered
+  historical simulation; fat tails come from the data). **Pass:** typical band exceeded
+  in 31.7% +/- 2 pp of non-overlapping weeks, bad-week loss exceeded in 5% +/- 1 pp, and
+  at most 10% of firms reject Kupiec at the bad-week level.
+- **T6 Book (new).** The same method on the book's own daily return (weights x
+  returns), with q68 / q05 from random 10-stock equal-weight books in the training
+  years, so correlation between holdings is included. Test on 300 random books per
+  market (seeded). **Pass:** as T3' (31.7% +/- 2 pp, 5% +/- 1 pp, <= 10% of books
+  reject Kupiec).
+- **T7 Does a shocked link matter for the money number? (new).** Firm-weeks starting
+  within 5 trading days after a directly LLM-linked firm's shock (clean events, |SAR|
+  >= 3, not market-wide) vs all other firm-weeks: exceedance of the T3' bands. If
+  exposed weeks are exceeded more (two-proportion z > 2 at the typical level), the
+  product widens exposed holdings' bands by the ratio of standardised-move spread on
+  exposed vs other weeks, fitted walk-forward on training years, and the widened bands
+  must then pass T3' on exposed weeks. If not, the shocked link is shown as context
+  only and does not change the money figures.
+- **T5 response.** The registered result stands (fail). The per-link "+X% extra
+  movement" figure is withdrawn from what traders read. In the S&P, where the ranking
+  held (t = 2.4), links are shown as stronger / typical / weaker by tercile of the
+  evidence; in India, no strength claim. "Trim" becomes volatility targeting:
+  1 - (the stock's 1-year average volatility / its current EWMA volatility), only when
+  positive.
+- **T8 News relevance (new).** 40 headlines from the live feed for seeded random
+  stocks (20 India, 20 US), each labelled on-topic (about the firm's business or
+  stock) or not; labels are mine (Claude), saved to `results/prototype/news_labels.csv`
+  for audit. **Pass:** >= 90% on-topic.
+- **Result, round 1 (ran as registered; T7 counting bug fixed and re-run once).**
+  (`results/prototype/product_tests.csv`, `product_reliability.csv`; round 0 kept as
+  `product_*_round0.csv`; `news_labels.csv`.)
+  - **T2 v1 (mean-field) still FAILS** (ECE 3.3 / 4.2 pp: now over-forecasts, 25.0% vs
+    21.7%). **v2 (v1 + Platt on training years) PASSES**: ECE 0.62 / 0.72 pp, slope
+    0.98 / 1.01. The graph adds nothing to the 5-day figure (AUC vs no-graph better in
+    only 4/8 and 3/8 years). The product uses v2 (`risk.fit_platt`, `make app-data`).
+  - **T3' PASSES** (S&P / Nifty): typical band left in 32.4% / 32.4% of weeks (31.7
+    +/- 2), bad-week loss exceeded in 5.24% / 5.26% (5 +/- 1), 4.5% / 4.0% of firms
+    reject Kupiec (<= 10%). With 190k / 68k weeks the pooled Kupiec test still rejects
+    these small deviations (p < 0.01), so the figures are slightly optimistic by about
+    0.6 pp and 0.25 pp; independence rejected for 2.7% / 10.3% of firms.
+  - **T6 PASSES**: books 32.5% / 31.8% and 5.6% / 5.2%; 1% / 1% of books reject Kupiec.
+  - **T7: the registered rule passes in the S&P but a robustness check reverses it.**
+    Weeks right after a linked firm's shock exceed the bands more: 33.1% vs 32.2%
+    (typical) and 5.8% vs 5.1% (bad week); two-proportion z = 3.5 / 6.2 as registered.
+    That z treats every firm-week as independent; firms break their bands in the same
+    volatile weeks, and with standard errors clustered by week (the convention used
+    everywhere else in this project) z = 1.2 / 1.3, not significant. **Decision (made
+    after seeing results, in the conservative direction):** the product widens bands
+    only if the week-clustered out-of-sample z > 2; it is not, so no widening in either
+    market (`bands.json`: factor 1.0; the fitted 3% S&P factor is stored for the
+    record). India: no effect at all (z = -1.9 / -1.2).
+  - **T5** stays a fail (the figure is withdrawn as registered); with the scan's newly
+    scored live alerts (1,272 alerts, 56 shock days) India's realised extra movement is
+    +6.0% vs 4.5% expected (t = 1.6, not significant) and the tercile ranking still
+    fails (t = -0.1); S&P unchanged (+0.5%, t = 0.1; ranking t = 2.4).
+  - **T8 PASSES**: 39 of 40 sampled headlines on-topic (97.5%; the miss is "PTC
+    Punjabi", a TV channel, for PTC Inc.); 6 of 40 are on-topic but low-value (holdings
+    filler, SEO stock pages). Labels are Claude's, one rater, in `news_labels.csv`.
+  - **What this means for "is the ripple of value".** Every number shown to a trader
+    now passes a standard out-of-sample check (calibration / Kupiec). Those checks are
+    met by standard risk methods (EWMA, filtered historical simulation, recalibration),
+    not by the link map. The link map's statistically established contributions remain:
+    linked firms move more after a shock than randomly linked firms (pre-registered
+    volatility test), the one-day probability's likelihood gain (t = 5.9 S&P, 3.8 Nifty,
+    clustered by day; better AUC in 8/8 S&P years, sign test p = 0.004), and which
+    holdings are exposed to which event (the propagation view, news, intraday alerts).
+    Its effect on a holding's weekly money at risk is too small to detect (T7).
+
+## Frontend: design language, sign-in, visualisations (2026-12-01)
+- **Stack unchanged: Streamlit + Altair + pyvis, no new dependencies.** The look from
+  `design/` (white rounded cards on warm grey, lime and deep-green accents, black sidebar,
+  big numbers, pill buttons) is a theme in `.streamlit/config.toml` plus `app/theme.css`.
+  Cards are `st.container(key="card_*" | "lime_*" | "dark_*")` styled by key. A React
+  rewrite would look closer to the shots but doubles the code; not worth it for a
+  one-week project. Font: Urbanist (Google Fonts, loaded by the Streamlit theme).
+- **Charts take their colours from one module** (`ripple.monitor.charts`), rendered with
+  `theme=None` so Streamlit's chart theme does not override them. The relation palette
+  was re-picked and run through the dataviz colour-blind validator (all checks pass on
+  white). Status colours (in path / watch / normal) always appear with a text label.
+- **Sign-in = the broker login.** There is no separate Ripple account system. A user
+  signs in with Zerodha or Upstox (OAuth, read-only), uploads a holdings CSV, types a list,
+  or tries a sample book. A Google/email login (`st.login`) would need the Authlib
+  dependency and an OIDC client: not added; ask first if wanted.
+- **Both brokers' standard API apps are single-user** (the account that created the app):
+  Kite Connect returns "user is not enabled for the app" for others; Upstox needs a
+  multi-client app arranged with them. Until approved, other people use the CSV upload,
+  which works for any broker. Steps in docs/SETUP.md.
+- **Privacy.** `RIPPLE_HOSTED=1` (shared server) keeps holdings in the browser session
+  only. Locally the list is also saved to `data/private/` (gitignored) so a returning user
+  lands on the dashboard; Sign out deletes that file. Access tokens are never stored.
+- **Holdings CSV parser** finds the header row (exports often start with account rows),
+  a symbol column and either a current-value column or quantity x last price. XLSX is
+  not read (would need openpyxl); save as CSV.
+- **New visuals:** book bad-week hero number with a US/India toggle; donut of where the
+  bad-week risk sits (by status); chance-of-a-big-move bars with the usual chance as a
+  tick; results timeline; a GitHub-style calendar of shocks on your holdings or their
+  links over 12 months (build `events.csv` plus the alert log for the days after the
+  build, deduplicated); event status strip; calibration plot (said vs happened, from
+  `product_reliability.csv`); money-figure exceedance vs promise bars (from
+  `product_tests.csv`). Every figure is read from the same files as before.
+- **Stocks page (live view, 2026-12-01).** Watchlist = your holdings, stocks you add, then
+  the 3 most strongly linked firms per holding; price chart with 1D-5Y ranges; day stats;
+  linked firms' moves today; headlines. Prices are Yahoo via yfinance (already a
+  dependency; ~15 min delayed, no key). The page is a Streamlit fragment that refreshes
+  every 60 s, and quotes are cached for 60 s. Day change is measured against each ticker's
+  own previous session close, because US and Indian sessions do not line up. Real-time
+  exchange data would need a paid feed (e.g. Kite Connect's market-data plan), so it was
+  not added.
+
+## ML and neural-net challengers, learning curve, post-cutoff check - pre-registered (2026-12-02, written before any run)
+
+Question from review: would a machine-learning model (or a neural network) forecast the
+product's "chance of a big move tomorrow" better than the typed graph Hawkes model, does
+the model get better as data accumulates, and does the graph's gain survive after the
+LLM's training cutoff? Run by `make challengers` (`ripple.model.challengers`).
+
+- **Task = T1 exactly:** firm i has an event on day t if |SAR| >= 2; same firm-days, same
+  validity mask, walk-forward by calendar year (fit on years < Y, score Y, Y = 2019-2026).
+- **Features** (all from days before t): own |SAR| at lags 1-5 and its 20-day mean; own
+  past events decayed at b = 0.5 / 0.8 / 0.95; share of all firms with an event yesterday,
+  decayed at 0.5 / 0.8; cross-firm mean |SAR| yesterday; the firm's training-period
+  event rate. **Graph features** (only in "with graph" models): per LLM layer, yesterday's
+  confidence-weighted neighbour events (raw, decayed 0.5 / 0.8) and neighbour |SAR|.
+  The ML models see continuous |SAR|, so they get more information than the Hawkes model.
+- **Challengers** (settings fixed in advance, nothing tuned on test years):
+  - LightGBM without graph features, and LightGBM with graph features: 400 trees,
+    learning rate 0.05, 31 leaves, min 1,000 rows per leaf, 80% row / feature sampling.
+  - Neural net (scikit-learn MLPClassifier, already installed, no new dependency) with
+    graph features: 2 hidden layers (64, 32), ReLU, Adam, batch 4,096, L2 1e-4, at most
+    30 epochs with early stopping on a 10% slice of the training years; standardised
+    features (scaler fitted on training years).
+- **Primary metric:** out-of-sample Bernoulli log-likelihood per firm-day vs the typed
+  graph Hawkes model, SE clustered by day (same `gain_test` as the Hawkes study). Also
+  Brier, AUC and ECE (10 equal-count bins).
+- **Decision rule:** a challenger "beats" the Hawkes model in a market if its gain > 0
+  with one-sided p < 0.05. If one does, in both markets, the product's chance figure moves
+  to it (the Hawkes model keeps the "why" and fade days), provided its ECE is no more
+  than 0.25 pp worse; otherwise the Hawkes model stays. "Does the graph help ML?" = LightGBM
+  with vs without graph features, same test.
+- **Learning curve** (report only): for test years 2025 and 2026, fit the typed Hawkes
+  model and LightGBM-with-graph on training windows ending 2018, 2020, 2022, 2024 and
+  Y-1; log-likelihood per firm-day on the test year.
+- **Post-cutoff check** (report only, small sample): graph gain (typed Hawkes vs no-graph
+  Hawkes, and LightGBM with vs without graph) on days from 2026-07-01, after Haiku 5.5's
+  training data ends, so the LLM cannot have seen how these stocks moved.
+- **Result (ran once, as registered; 8 min on the M2).** (`results/prototype/challengers.csv`,
+  `challengers_post_cutoff.csv`, `learning_curve.csv`; walk-forward 2019-2026.)
+  - **No challenger beats the Hawkes model; the Hawkes model stays.** S&P: LightGBM with
+    graph +1.1e-4 log-lik per firm-day (t = 0.25, n.s.; Brier 0.05009 vs 0.05020, AUC
+    0.702 vs 0.701, ECE 0.39 vs 0.43 pp: a tie); LightGBM without graph -2.2e-4 (t = -0.5).
+    Nifty: LightGBM is worse (with graph -1.0e-3, t = -2.8; without -1.4e-3, t = -3.8).
+  - **The neural net (MLP) is clearly worse** in both markets (S&P -0.011, t = -5.1, AUC
+    0.66; Nifty -0.038, t = -6.8, AUC 0.55, ECE 2.8 pp). With a ~5.6% event rate and a
+    weak signal, it overfits; its loss is erratic from year to year.
+  - **The graph helps inside LightGBM too** (a second model family): with vs without
+    graph features +3.2e-4 (S&P, t = 2.3) and +3.4e-4 (Nifty, t = 2.8), about the size
+    of the Hawkes graph gain. Graph features carry 4% (S&P) / 14% (Nifty) of LightGBM's
+    split gain in the 2026 fold.
+  - **Robustness (added after registration, not used for decisions):** Newey-West
+    (10-day) t of the Hawkes graph gain: 3.7 (S&P), 3.8 (Nifty), vs 5.9 / 3.8 clustered
+    by day only. The LightGBM graph gain is weaker under Newey-West in the S&P (t = 1.6).
+  - **Post-cutoff (report only, Jul-Nov 2026, ~5 months):** Nifty keeps the graph gain
+    (Hawkes +3.8e-4, t = 1.9; LightGBM +9.2e-4, t = 2.0). **S&P does not** (Hawkes -2.1e-4,
+    t = -1.4; LightGBM +1.6e-4, t = 0.3). For the US, the in-sample-era gain could partly
+    be LLM look-ahead (the model may know which firms later moved together); the sample
+    is too short to tell. The live record is the clean test from here on.
+  - **Learning curve (report only):** more history helps a little, and ML gains more from
+    it. Scoring 2026: Hawkes trained to 2018 -> 2025 improves -0.26050 -> -0.25961 (S&P),
+    flat in the Nifty (-0.26371 -> -0.26376); LightGBM improves -0.26077 -> -0.25941 (S&P)
+    and -0.26858 -> -0.26327 (Nifty), and with all data to 2025 it edges the Hawkes model
+    in 2026 in both markets. ML is a candidate to revisit once more history accrues.
+
+## Monthly refit of the live model (2026-12-02)
+
+- **Before:** the per-link evidence was refit daily inside the scan, but the Hawkes
+  parameters, the 5-day calibration and the money-band quantiles were fitted once (by
+  `make app-data`, data to 2026-11-25) and never updated.
+- **Now:** `make refit` / `.github/workflows/refit.yml` (1st of each month, same
+  concurrency group as the daily scan) downloads prices to today, refits the Hawkes model
+  on all data so far, then reruns `calibrate`, and commits `hawkes.json` / `bands.json`.
+  Expanding window, the scheme the walk-forward tests validate (they refit yearly on all
+  earlier years). Monthly because a month adds ~21 days to ~2,700; daily refits would
+  cost minutes of CI for no measurable change.
+- Prices for the refit go to `data/raw_refit` (gitignored), so the research dataset
+  (`study.end` = 2026-11-25) is never overwritten and every reported test still
+  reproduces.
+- No automatic champion/challenger gate: comparing old vs new parameters on recent
+  months would favour the new fit (it has seen those months). The out-of-sample check is
+  the yearly walk-forward in `make evaluate` / `make challengers`.
+
+## Stocks page: pro chart, summary, filings; hosting; restatement feasibility (2026-12-02)
+- **Editable chart = TradingView's free Advanced Chart widget** (embed script in
+  `st.iframe`, no new dependency): drawing tools, indicators, intervals, compare. It sits
+  below the self-refreshing part of the page so the 60 s refresh does not wipe drawings.
+  TradingView does not license NSE data to embedded widgets ("This symbol is only
+  available on TradingView", checked in the browser), so Indian stocks use their BSE
+  listing, which the widget shows at end of day; the live NSE price stays in the card
+  above. Symbols are sanitised to letters, digits and `: . _` before embedding.
+- **Summary card** (TradingView-style): change over 5D/1M/6M/YTD/1Y/5Y (dividend-adjusted,
+  so total return; end point = the live price, because Yahoo's daily bar for the
+  current session often arrives late or empty), Ripple's chance of a big move, and a few
+  Yahoo company facts. Open/high/low now come from today's 5-minute bars when they exist
+  (the daily bar lagged a day and showed a low above the current price).
+- **Filings card:** US = SEC EDGAR submissions JSON (data.sec.gov, free), latest 10-K /
+  10-Q / 8-K with plain-words item labels and flags (warning: 8-K 4.02 restatement,
+  late-filing notice, delisting notice, default; watch: auditor change, impairment,
+  amended report). India = links to NSE announcement / annual-report / results pages
+  and Screener's documents tab (NSE and BSE have no open filings API).
+  www.sec.gov needs a contact e-mail in the User-Agent; the ticker -> CIK list is built
+  once offline (`make sec-ciks`, `SEC_USER_AGENT` in .env) and committed, so the app
+  only calls data.sec.gov.
+- **Hosting:** Streamlit Community Cloud. `app/requirements.txt` (app packages only) sits
+  next to the entrypoint, so Cloud uses it instead of the root uv.lock and never installs
+  PyTorch / sentence-transformers. The app puts `src/` on `sys.path` (Cloud does not
+  install the project). Checked in a clean venv with only those packages (468 MB): all 8
+  pages render in both markets with no exception. The running app uses ~205 MB.
+- **Restatement prediction: feasibility only** (spec draft in docs/RESTATEMENT_SPEC.md,
+  not started). EDGAR full-text search found 2,598 Item 4.02 filings from 1,825 firms
+  (2016 - Nov 2026), but only 17 from 15 S&P 500 firms, so a model would have to be
+  trained on all SEC filers. The preliminary count was run from a scratch script with a
+  placeholder contact before the SEC contact rule was settled; `make restatement-count`
+  reproduces it once SEC_USER_AGENT is set.

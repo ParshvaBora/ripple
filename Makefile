@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app
+.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app evaluate challengers refit sec-ciks restatement-count intraday
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -51,6 +51,7 @@ model:
 # scan is the daily job (also run by .github/workflows/monitor.yml).
 app-data:
 	uv run python -m ripple.monitor build
+	uv run python -m ripple.monitor calibrate
 	uv run python -m ripple.monitor backfill
 
 scan:
@@ -62,3 +63,27 @@ notify:
 
 app:
 	uv run $(ENV) streamlit run app/ripple_app.py
+
+# Pre-registered product acceptance tests (docs/DECISIONS.md): calibration, AUC, swing backtest.
+evaluate:
+	uv run python -m ripple.model.product_tests
+
+# ML / neural-net challengers, learning curve, post-cutoff graph gain (pre-registered).
+challengers:
+	uv run python -m ripple.model.challengers
+
+# SEC EDGAR: ticker -> CIK map for the filings card (needs SEC_USER_AGENT in .env).
+sec-ciks:
+	uv run $(ENV) python -m ripple.monitor.filings ciks
+
+# Feasibility count of 8-K Item 4.02 restatement warnings (needs SEC_USER_AGENT).
+restatement-count:
+	uv run $(ENV) python -m ripple.monitor.filings count
+
+# Monthly refit of the live model on all data to today (also .github/workflows/refit.yml).
+refit:
+	uv run python -m ripple.monitor refit
+
+# Market-hours check (also run by .github/workflows/intraday.yml); prints, sends nothing.
+intraday:
+	uv run $(ENV) python -m ripple.monitor intraday --dry-run

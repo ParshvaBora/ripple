@@ -8,12 +8,12 @@ import pandas as pd
 
 from ripple.study import stats
 
-RELATION_COLOR = {
-    "peer": "#2a78d6",
-    "competitor": "#eb6834",
-    "supply_chain": "#1baf7a",
-    "complementary": "#eda100",
-    "substitute": "#e87ba4",
+RELATION_COLOR = {  # same hues as ripple.monitor.charts.RELATION (colour-blind checked)
+    "competitor": "#E0603F",
+    "peer": "#3F6FC6",
+    "supply_chain": "#4F8A1E",
+    "substitute": "#C2589A",
+    "complementary": "#A87A08",
 }
 
 

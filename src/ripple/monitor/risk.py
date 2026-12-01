@@ -75,11 +75,9 @@ def forecast(sar: pd.DataFrame, W: dict, params: dict) -> pd.DataFrame:
     usual = np.nanmean(
         np.where(np.vstack([valid, np.ones((1, n), bool)]), lam_path, np.nan)[:-1], axis=0
     )
-    # 5-day: no new events assumed, so each channel decays geometrically from tomorrow
-    lam5 = c * mu * 5
-    for k, ch in enumerate(params["channels"]):
-        if ch in tom:
-            lam5 = lam5 + tom[ch] * sum(b[k] ** j for j in range(5))
+    E_t = {ch: hk.decay(X[ch], b[k])[0][-1:] for k, ch in enumerate(params["channels"]) if ch in X}
+    Wl = {k: W[k] for k in params["channels"][2:] if k in W}
+    p5 = platt(project_5d(E_t, c, mu, a, b, params["channels"], Wl)[0], params)
     p1 = -np.expm1(-lam_t)
     return pd.DataFrame(
         {
@@ -89,9 +87,67 @@ def forecast(sar: pd.DataFrame, W: dict, params: dict) -> pd.DataFrame:
             "p_usual": -np.expm1(-usual),
             "multiple": p1 / -np.expm1(-usual),
             "graph_share": graph_t / lam_t,
-            "p_5d": -np.expm1(-lam5),
+            "p_5d": p5,
         }
     )
+
+
+def platt(p: np.ndarray, params: dict) -> np.ndarray:
+    """Logistic recalibration of the 5-day probability (fitted in fit_platt)."""
+    if "platt_5d" not in params:
+        return p
+    a, b = params["platt_5d"]
+    q = np.clip(p, 1e-6, 1 - 1e-6)
+    return 1 / (1 + np.exp(-(a + b * np.log(q / (1 - q)))))
+
+
+def fit_platt(sar: pd.DataFrame, W: dict, params: dict, h: int = 5, seed: int = 0) -> list:
+    """Fit the 5-day recalibration on the model's own history (acceptance test T2, v2):
+    y = any |SAR| >= 2 in the next h days, x = logit of the mean-field projection."""
+    import statsmodels.api as sm
+
+    N, valid = hk.events(sar)
+    mu = (N * valid).sum(axis=0) / np.maximum(valid.sum(axis=0), 1)
+    mu = np.where(mu > 0, mu, N[valid].mean())
+    Wl = {k: W[k] for k in params["channels"][2:] if k in W}
+    X = hk.drivers(N, Wl)
+    c, a, b = params["c"], np.array(params["a"]), np.array(params["b"])
+    E = {ch: hk.decay(X[ch], b[k])[0] for k, ch in enumerate(params["channels"]) if ch in X}
+    p = project_5d(E, c, mu, a, b, params["channels"], Wl)
+    win = np.lib.stride_tricks.sliding_window_view
+    T = len(N)
+    y = np.full(N.shape, np.nan)
+    ok = np.zeros(N.shape, bool)
+    y[: T - h + 1] = win(N, h, axis=0).max(axis=-1)
+    ok[: T - h + 1] = win(valid, h, axis=0).all(axis=-1)
+    idx = np.flatnonzero(ok.ravel())
+    idx = np.random.default_rng(seed).choice(idx, min(len(idx), 300_000), replace=False)
+    q = np.clip(p.ravel()[idx], 1e-6, 1 - 1e-6)
+    r = sm.GLM(
+        y.ravel()[idx], sm.add_constant(np.log(q / (1 - q))), family=sm.families.Binomial()
+    ).fit()
+    return [float(r.params[0]), float(r.params[1])]
+
+
+def project_5d(E: dict, c, mu, a, b, channels: list[str], W: dict, h: int = 5) -> np.ndarray:
+    """P(at least one large move in the next h days), mean-field: each day's expected
+    events (probabilities) feed the next day's intensity through every channel.
+    E[ch]: (rows, firms) kernel state for the first day. Returns (rows, firms)."""
+    E = {k: v.copy() for k, v in E.items()}
+    total = 0.0
+    for day in range(h):
+        lam = c * mu[None, :] + sum(a[k] * E[ch] for k, ch in enumerate(channels) if ch in E)
+        lam = np.maximum(lam, 1e-8)
+        total = total + lam
+        if day == h - 1:
+            break
+        p = -np.expm1(-lam)
+        X = {"self": p, "mkt": np.repeat(p.mean(axis=1, keepdims=True), p.shape[1], axis=1)}
+        X |= {k: p @ w.T for k, w in W.items()}
+        for k, ch in enumerate(channels):
+            if ch in E:
+                E[ch] = b[k] * E[ch] + (1 - b[k]) * X[ch]
+    return -np.expm1(-total)
 
 
 def drivers(sar: pd.DataFrame, W: dict, params: dict, top: int = 3) -> pd.DataFrame:

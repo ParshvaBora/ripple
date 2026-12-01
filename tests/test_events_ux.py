@@ -80,8 +80,6 @@ def test_event_propagation_status_exposure_and_fades():
     book = pd.DataFrame({"ticker": ["C", "Z"], "value": [1000.0, 5.0]})
     ex = propagation.exposure(ev["linked"], "A", book)
     assert list(ex["ticker"]) == ["C"] and ex["role"].iloc[0] == "linked"
-    usual, now = propagation.swing(1000.0, 1.0, 12.0)
-    assert round(usual, 2) == 22.36 and round(now / usual, 2) == 1.12
     p = ev["path"]
     assert round(p.loc[(p["ticker"] == "A") & (p["day"] == 0), "moved_pct"].iloc[0], 6) == -8.0
 

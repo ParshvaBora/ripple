@@ -1,0 +1,36 @@
+name: Monthly refit
+
+# On the 1st of each month: download prices to today and refit the live model
+# (typed graph Hawkes parameters, 5-day calibration, money-band quantiles) on all data
+# so far, then commit the new app_data/*/hawkes.json and bands.json. Expanding window,
+# the same scheme the walk-forward tests validate. No API keys needed.
+on:
+  schedule:
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-scan   # never runs at the same time as the daily scan
+  cancel-in-progress: false
+
+jobs:
+  refit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install dependencies (locked)
+        run: uv sync --locked
+      - name: Refit on all data to today
+        run: uv run python -m ripple.monitor refit
+      - name: Commit refitted model
+        run: |
+          git config user.name "ripple-scan[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app_data/*/hawkes.json app_data/*/bands.json
+          git diff --cached --quiet || git commit -m "chore(refit): monthly model refit $(date -u +%F)"
+          git push

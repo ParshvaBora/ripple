@@ -185,7 +185,8 @@ def test_digest_and_watchlist_filter(monkeypatch):
     text = notify.digest(new, pd.DataFrame(), {"HPQ": "HP Inc.", "DELL": "Dell"})
     assert (
         "HPQ" in text
-        and "DELL Dell: competitor, +15% movement" in text
+        and "DELL Dell: competitor" in text
+        and "% movement" not in text  # per-link % withdrawn (acceptance test T5)
         and "not investment" in text
     )
     monkeypatch.setenv("RIPPLE_WATCHLIST", "dell")
