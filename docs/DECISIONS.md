@@ -1000,3 +1000,11 @@ LLM's training cutoff? Run by `make challengers` (`ripple.model.challengers`).
   (`results/feasibility/` etc.) are unchanged.
 - **Checked after the move:** ruff clean, 83 tests pass, every `python -m` entry point starts,
   all 8 app pages render headless with no exception.
+
+## Google sign-in fix: httpx (2026-12-02)
+- The hosted "Continue with Google" returned HTTP 500: Streamlit 1.67 serves login through
+  Starlette, and Authlib's Starlette client imports `httpx`, which Streamlit does not install.
+  `httpx==0.28.1` added to pyproject and app/requirements.txt. Checked locally in hosted mode:
+  the button now redirects to Google's sign-in page.
+- Google OAuth app published (In production) with homepage and a public privacy notice at
+  `?page=privacy`; only name and e-mail are requested, so no Google verification is needed.

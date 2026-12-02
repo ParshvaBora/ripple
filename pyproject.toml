@@ -23,6 +23,7 @@ dependencies = [
     "pyvis==0.3.2",
     "scipy==1.18.1",
     "authlib==1.6.5",
+    "httpx==0.28.1",
 ]
 
 [dependency-groups]
