@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from scipy.optimize import approx_fprime
 
-from ripple.model import hawkes as hk
+from ripple.models import hawkes as hk
 
 
 def _simulate(n=40, T=1500, a_graph=0.25, seed=0):

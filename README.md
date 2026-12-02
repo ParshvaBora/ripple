@@ -24,7 +24,8 @@ never buy or sell advice.
 Specs: [`docs/PROJECT_BRIEF.md`](docs/PROJECT_BRIEF.md),
 [`docs/FEASIBILITY_SPEC.md`](docs/FEASIBILITY_SPEC.md),
 [`docs/PROTOTYPE_SPEC.md`](docs/PROTOTYPE_SPEC.md). Design choices are logged in
-[`docs/DECISIONS.md`](docs/DECISIONS.md).
+[`docs/DECISIONS.md`](docs/DECISIONS.md). A plain-language walk through the code is in
+[`docs/CODE_GUIDE.md`](docs/CODE_GUIDE.md).
 
 ## Quick start
 
@@ -55,11 +56,15 @@ Settings live in [`configs/feasibility.yaml`](configs/feasibility.yaml) (Phase 1
 ```
 configs/                 study configuration
 docs/                    brief, specs, decision log
-src/ripple/feasibility/  Phase 1 code
-src/ripple/graph/        P1 LLM graph builder (text, shortlist, labeller, freeze)
-src/ripple/study/        P2 study + volatility test
-src/ripple/model/        P3 learned model
-src/ripple/monitor/      P4 evidence, alerts, daily scan, app data
+src/ripple/data/         stage 1: index members, prices, data gate, company text
+src/ripple/events.py     stage 2: market model, abnormal returns, shock detection
+src/ripple/graph/        stage 3: the company map (shortlist, LLM labels, freeze lock)
+src/ripple/studies/      stage 4: pre-registered studies (feasibility, direction, volatility, ...)
+src/ripple/models/       stage 5: graph Hawkes, learned models, challengers, acceptance tests
+src/ripple/risk/         stage 6: forecast, money bands, portfolio, event propagation
+src/ripple/live/         live adapters: quotes, news, filings, brokers
+src/ripple/pipeline/     daily scan, monthly refit, app data, alerts, digest
+src/ripple/ui/           chart theme, plain-language helpers
 app/                     Streamlit app
 graph/                   frozen LLM graph + GRAPH.lock (committed)
 app_data/                app inputs + alert log (updated by the daily scan)

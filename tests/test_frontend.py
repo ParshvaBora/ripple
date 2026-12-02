@@ -2,7 +2,8 @@
 
 import pandas as pd
 
-from ripple.monitor import brokers, charts
+from ripple.live import brokers
+from ripple.ui import charts
 
 
 def test_kite_style_export_uses_current_value():
@@ -55,7 +56,7 @@ def test_charts_build_valid_specs():
 
 
 def test_quotes_summarise_uses_each_tickers_own_session_and_previous_close():
-    from ripple.monitor import quotes
+    from ripple.live import quotes
 
     ix = pd.DatetimeIndex(["2026-12-01 09:35", "2026-12-01 09:40"], tz="US/Eastern")
     intraday = pd.DataFrame({"A": [101.0, 102.0], "B": [float("nan")] * 2}, index=ix)
@@ -73,7 +74,7 @@ def test_quotes_summarise_uses_each_tickers_own_session_and_previous_close():
 
 
 def test_filing_labels_and_flags():
-    from ripple.monitor import filings
+    from ripple.live import filings
 
     assert filings.label("8-K", "4.02,9.01") == (
         "Past financial statements can no longer be relied on (restatement)",
@@ -87,7 +88,7 @@ def test_filing_labels_and_flags():
 
 
 def test_tradingview_symbols_and_widget():
-    from ripple.monitor import quotes
+    from ripple.live import quotes
 
     assert quotes.tv_symbol("TATASTEEL.NS") == "BSE:TATASTEEL"
     assert quotes.tv_symbol("M&M.NS") == "BSE:M_M"
@@ -100,10 +101,26 @@ def test_tradingview_symbols_and_widget():
 def test_performance_strip_uses_live_price():
     import pandas as pd
 
-    from ripple.monitor import quotes
+    from ripple.live import quotes
 
     idx = pd.bdate_range("2025-12-01", "2026-12-01")
     d = pd.Series(100.0, index=idx)
     d.iloc[-1] = float("nan")  # today's daily bar not in yet
     p = quotes.performance(d, None, last=110.0, day=idx[-1].date())
     assert abs(p["5D"] - 10) < 1e-9 and abs(p["1Y"] - 10) < 1e-9
+
+
+def test_results_radar_handles_no_upcoming_dates():
+    import pandas as pd
+
+    from ripple.live import earnings
+
+    links = pd.DataFrame({"src": ["MSFT"], "peer": ["AAPL"], "relation": ["peer"]})
+    today = pd.Timestamp("2026-12-01")
+    empty = earnings.radar(["AAPL"], links, pd.DataFrame(columns=["ticker", "date"]), today)
+    assert empty.empty and "days_away" in empty
+    far = pd.DataFrame({"ticker": ["MSFT"], "date": [pd.Timestamp("2027-06-01")]})
+    assert earnings.radar(["AAPL"], links, far, today).empty
+    tz = pd.DataFrame({"ticker": ["MSFT"], "date": [pd.Timestamp("2026-12-10", tz="UTC")]})
+    r = earnings.radar(["AAPL"], links, tz, today)
+    assert list(r["days_away"]) == [9] and r["holding"].iloc[0] == "AAPL"

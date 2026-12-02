@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from ripple.model import challengers as c
-from ripple.model import hawkes as hk
+from ripple.models import challengers as c
+from ripple.models import hawkes as hk
 
 
 def _data(T=300, n=12, seed=0):

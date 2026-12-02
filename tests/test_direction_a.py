@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ripple.study import direction_a as da
-from ripple.study import graphs
+from ripple.studies import direction_a as da
+from ripple.studies import graphs
 
 
 def test_trade_enters_next_open_exits_day5_close_beta_hedged_signed():

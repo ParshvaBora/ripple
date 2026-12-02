@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ripple.study import options
+from ripple.studies import options
 
 
 def _chain(date, rows):

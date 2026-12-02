@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ripple.monitor import alerts, appdata, evidence
+from ripple.pipeline import alerts, appdata
+from ripple.risk import evidence
 
 
 def _history(seed=0):
@@ -140,7 +141,7 @@ def test_merge_log_keeps_existing_outcomes_and_scorecard_sign():
 
 
 def test_news_keeps_only_headlines_that_name_the_firm():
-    from ripple.monitor import news
+    from ripple.live import news
 
     items = [
         {
@@ -169,7 +170,7 @@ def test_news_keeps_only_headlines_that_name_the_firm():
 
 
 def test_digest_and_watchlist_filter(monkeypatch):
-    from ripple.monitor import notify
+    from ripple.pipeline import notify
 
     new = pd.DataFrame(
         {
@@ -223,7 +224,7 @@ def test_scored_live_alerts_feed_the_daily_refit():
 
 
 def test_google_news_rss_is_parsed_and_quote_pages_dropped(monkeypatch):
-    from ripple.monitor import news
+    from ripple.live import news
 
     rss = b"""<rss><channel>
       <item><title>Tata Steel to buy APL Apollo stake - Reuters</title><link>https://r</link>

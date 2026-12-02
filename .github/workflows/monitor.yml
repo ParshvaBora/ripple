@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies (locked)
         run: uv sync --locked
       - name: Scan, refit evidence, fetch headlines, send digest
-        run: uv run python -m ripple.monitor scan --notify
+        run: uv run python -m ripple.pipeline scan --notify
         env:
           # Optional repository secrets (Settings > Secrets and variables > Actions).
           # A channel whose secrets are missing is skipped.

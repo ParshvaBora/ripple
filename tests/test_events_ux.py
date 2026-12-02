@@ -5,7 +5,10 @@ import hashlib
 import numpy as np
 import pandas as pd
 
-from ripple.monitor import brokers, news, notify, plain, propagation
+from ripple.live import brokers, news
+from ripple.pipeline import notify
+from ripple.risk import propagation
+from ripple.ui import plain
 
 
 def test_broker_rows_become_ns_tickers_with_values_and_kite_checksum(monkeypatch):

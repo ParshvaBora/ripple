@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from ripple.graph import freeze, labeller, shortlist, text
+from ripple.data import company_text as text
+from ripple.graph import freeze, labeller, shortlist
 
 
 def load(path: str) -> dict:

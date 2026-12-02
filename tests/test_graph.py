@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ripple.graph import freeze, labeller, shortlist, text
+from ripple.data import company_text as text
+from ripple.graph import freeze, labeller, shortlist
 
 
 def test_name_masking_hides_both_firms():

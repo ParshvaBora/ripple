@@ -928,3 +928,75 @@ LLM's training cutoff? Run by `make challengers` (`ripple.model.challengers`).
   trained on all SEC filers. The preliminary count was run from a scratch script with a
   placeholder contact before the SEC contact rule was settled; `make restatement-count`
   reproduces it once SEC_USER_AGENT is set.
+
+## Hosted privacy, Google sign-in, Stocks page fixes (2026-12-02)
+- **Bug: on the hosted app every visitor saw the same holdings.** `RIPPLE_HOSTED` was
+  not set there, so a list was saved to the server's `data/private/` and loaded for the
+  next visitor. Now a list is saved only (a) under a signed-in account, or (b) when the
+  app is opened at localhost on the machine running it; otherwise it stays in the
+  browser session. Streamlit Cloud is detected by its `/mount/src` mount, so the server
+  never shares a list even if `RIPPLE_HOSTED` is forgotten. Checked headless: a hosted
+  visitor's typed list writes no file, and a second session sees no holdings.
+- **Google sign-in = Streamlit's built-in `st.login` (OpenID Connect)**, which needs
+  `authlib` (added, pinned 1.6.5; the user asked for login). Lists are stored per account
+  under `data/private/users/<sha256(e-mail)[:24]>/`, so no address is written to disk.
+  Signing out logs out of Google and keeps the list for next time. Streamlit Cloud's
+  disk is not permanent, so saved lists can vanish on a reboot; a database is the
+  durable fix (not added). Not tested end to end here: it needs the user's Google OAuth
+  client (docs/SETUP.md §6).
+- **Home page crash on the hosted app** (`TypeError` in `earnings.radar`): when no stock
+  or linked firm reports within 30 days, the empty table's date column had object dtype.
+  Dates are now coerced (and time zones dropped); regression test added.
+- **"See the ripple" showed n/a:** the live view used Yahoo's daily bar for today, which
+  is often empty. It now uses the intraday quotes board (same as the Stocks page), and
+  says plainly when the stock's own move is normal-sized (< 2x a normal day).
+- **Watchlist -> "Your stocks and their links":** each holding (or stock you added),
+  followed by its 3 strongest links, with % change next to the name and "why it's here"
+  (e.g. "competitor of AMD"). Search sits inside the list. Times now show in each
+  stock's exchange time (a mixed US/India download had put Indian stocks on New York time).
+- **Size of the move on the chart:** 1D shades the normal-day range (±1 daily vol around
+  the previous close) and draws the big-move lines at 2x; 1M and longer draw a cone over
+  the next week from the last price (typical week ±q68·vol·√5, bad week q05·vol·√5, the
+  same numbers as the money figures). A line under the chart states today's move as a
+  multiple of a normal day and, for holdings, the week figures in money.
+
+## Stocks layout, news links, fluid UI (2026-12-02)
+- **Stocks page: chart first, watchlist on the right.** The selected stock's card (price,
+  range, chart with the normal-day band and big-move lines) takes the left 2/3; the
+  watchlist card sits on the right and drops below the chart when there is no room
+  (phone, or a narrow window with the sidebar open). Add a stock with the search box at
+  the top of the list; each stock's card has a Remove / Watch button. Removing a holding
+  only hides it from the list (session state `watch_hidden`); the book is unchanged. A
+  multiselect was tried first and dropped: it offers "Select all" (would add ~700
+  stocks) and the chip box overflowed. The list's columns are stock, change, link (the
+  relation; the card's pill says "competitor of X"); the sparkline column was cut to fit
+  the narrower card.
+- **Broken news links:** headlines with two `$` signs (e.g. "$10 million ... $500 mill")
+  were read as a LaTeX formula, which swallowed the link. All headline links now go
+  through `link()`, which escapes Markdown characters (`$ [ ] * _ ~ \``) and encodes
+  spaces and brackets in the URL.
+- **Fluid layout (CSS only):** rows of cards wrap once a card would be narrower than
+  300px instead of squashing; segmented controls wrap instead of hiding options behind a
+  scroll; card padding and big type shrink below 1100px and 640px; the sidebar starts
+  closed on a phone; content refreshing every minute dims to 85% instead of greying out.
+- **Circle charts:** the risk donut's radius now follows its box (Vega expression), so a
+  narrow column shrinks the ring instead of clipping it. The ripple map (pyvis) had an
+  empty `<h1>` above the canvas and kept running physics after layout, so nodes drifted
+  out of view at the top; the heading is removed, physics stops once the layout settles,
+  and the graph re-fits on resize.
+
+## Code layout by pipeline stage (2026-12-02)
+- **Why:** shared building blocks lived in `feasibility/` (prices, market model, config) and
+  `monitor/` mixed the scan, risk figures, live adapters and app helpers, so it was hard to see
+  what happens where. Modules now sit in packages named after the stage they belong to:
+  `data/`, `events.py`, `graph/`, `studies/`, `models/`, `risk/`, `live/`, `pipeline/`, `ui/`,
+  with `config.py` at the top. Walkthrough: `docs/CODE_GUIDE.md`.
+- **Moves only, no logic change.** Files moved with `git mv`; imports, `python -m` commands
+  (Makefile, workflows), Quarto reports and tests rewritten by one script. Renames: `monitor/risk.py`
+  -> `risk/forecast.py`, `study/__main__.py` -> `studies/direction.py` (with a thin
+  `studies/__main__.py` so `python -m ripple.studies` still runs it), `feasibility/__main__.py` ->
+  `studies/feasibility.py`, `feasibility/plots.py` -> `studies/feasibility_plots.py`,
+  `graph/text.py` -> `data/company_text.py`. `make` target names are unchanged; result folders
+  (`results/feasibility/` etc.) are unchanged.
+- **Checked after the move:** ruff clean, 83 tests pass, every `python -m` entry point starts,
+  all 8 app pages render headless with no exception.

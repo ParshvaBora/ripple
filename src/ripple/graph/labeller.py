@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from ripple.graph.text import mask_names, name_variants
+from ripple.data.company_text import mask_names, name_variants
 
 LABELS = ["competitor", "supply_chain", "complementary", "substitute", "peer", "unrelated"]
 

@@ -4,8 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ripple.feasibility import power
-from ripple.study import graphs, stats
+from ripple.studies import graphs, power, stats
 
 
 def test_rule_a_sign_and_unrelated_dropped():
@@ -91,7 +90,7 @@ def test_shuffle_keeps_degrees_and_embedding_graph_drops_same_firm():
 
 
 def test_volatility_excess_is_positive_only_after_the_shock():
-    from ripple.study import volatility
+    from ripple.studies import volatility
 
     T = 120
     sar = pd.DataFrame(np.full((T, 2), 1.0), columns=["A", "B"])

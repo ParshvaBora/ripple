@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from ripple.study import chains
+from ripple.studies import chains
 
 
 def test_hops_are_shortest_graph_distances_up_to_three():

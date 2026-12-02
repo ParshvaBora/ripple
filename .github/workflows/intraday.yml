@@ -24,7 +24,7 @@ jobs:
       - name: Check the open market
         run: |
           if [ "$(date -u +%H)" -lt 12 ]; then M=nifty200; else M=sp500; fi
-          uv run python -m ripple.monitor intraday --market "$M" --lookback 3
+          uv run python -m ripple.pipeline intraday --market "$M" --lookback 3
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

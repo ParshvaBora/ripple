@@ -1,0 +1,107 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.4, pytest-9.2.0, pluggy-1.7.0 -- /Users/parshvabora1817/captsone. /.venv/bin/python
+rootdir: /Users/parshvabora1817/captsone. 
+configfile: pyproject.toml
+plugins: platformdirs-4.14.8, anyio-4.16.0
+collecting ... collected 83 items
+
+tests/test_chains.py::test_hops_are_shortest_graph_distances_up_to_three PASSED [  1%]
+tests/test_chains.py::test_baseline_is_mean_of_days_minus60_to_minus11 PASSED [  2%]
+tests/test_challengers.py::test_features_use_only_past_days PASSED       [  3%]
+tests/test_challengers.py::test_newey_west_matches_iid_case PASSED       [  4%]
+tests/test_challengers.py::test_bern_ll_matches_hawkes_likelihood PASSED [  6%]
+tests/test_config.py::test_config_loads_with_all_gates PASSED            [  7%]
+tests/test_config.py::test_config_rejects_unlabelled_graph PASSED        [  8%]
+tests/test_coverage.py::test_ticker_coverage_metrics PASSED              [  9%]
+tests/test_coverage.py::test_zero_volume_counts_as_missing PASSED        [ 10%]
+tests/test_coverage.py::test_gate_g1_and_summary PASSED                  [ 12%]
+tests/test_coverage.py::test_parse_constituent_sources PASSED            [ 13%]
+tests/test_direction_a.py::test_trade_enters_next_open_exits_day5_close_beta_hedged_signed PASSED [ 14%]
+tests/test_econ.py::test_ewma_uses_only_past_returns PASSED              [ 15%]
+tests/test_econ.py::test_fit_k_finds_the_exponent_that_explains_variance PASSED [ 16%]
+tests/test_econ.py::test_inverse_vol_portfolio_prefers_low_variance_names PASSED [ 18%]
+tests/test_events_ux.py::test_broker_rows_become_ns_tickers_with_values_and_kite_checksum PASSED [ 19%]
+tests/test_events_ux.py::test_plain_language_rarity PASSED               [ 20%]
+tests/test_events_ux.py::test_event_propagation_status_exposure_and_fades PASSED [ 21%]
+tests/test_events_ux.py::test_live_feed_keeps_only_recent_relevant_headlines PASSED [ 22%]
+tests/test_events_ux.py::test_digests_use_plain_moves_not_sigmas PASSED  [ 24%]
+tests/test_frontend.py::test_kite_style_export_uses_current_value PASSED [ 25%]
+tests/test_frontend.py::test_console_style_export_finds_header_and_uses_qty_times_price PASSED [ 26%]
+tests/test_frontend.py::test_charts_build_valid_specs PASSED             [ 27%]
+tests/test_frontend.py::test_quotes_summarise_uses_each_tickers_own_session_and_previous_close PASSED [ 28%]
+tests/test_frontend.py::test_filing_labels_and_flags PASSED              [ 30%]
+tests/test_frontend.py::test_tradingview_symbols_and_widget PASSED       [ 31%]
+tests/test_frontend.py::test_performance_strip_uses_live_price PASSED    [ 32%]
+tests/test_frontend.py::test_results_radar_handles_no_upcoming_dates PASSED [ 33%]
+tests/test_graph.py::test_name_masking_hides_both_firms PASSED           [ 34%]
+tests/test_graph.py::test_candidate_pairs_are_symmetrised_and_include_sector_peers PASSED [ 36%]
+tests/test_graph.py::test_prompt_is_anonymised PASSED                    [ 37%]
+tests/test_graph.py::test_parse_label_validates_schema PASSED            [ 38%]
+tests/test_graph.py::test_cache_skips_done_pairs_and_ignores_old_prompt_versions PASSED [ 39%]
+tests/test_graph.py::test_freeze_lock_detects_changes PASSED             [ 40%]
+tests/test_graph.py::test_build_graph_keeps_every_candidate PASSED       [ 42%]
+tests/test_graph.py::test_share_classes_of_the_same_firm_are_excluded PASSED [ 43%]
+tests/test_graph.py::test_budget_cap_refuses_before_any_call PASSED      [ 44%]
+tests/test_hawkes.py::test_exact_gradient_matches_numerical PASSED       [ 45%]
+tests/test_hawkes.py::test_fit_recovers_graph_excitation_and_beats_no_graph PASSED [ 46%]
+tests/test_hawkes.py::test_supply_chain_direction_goes_to_the_right_layer PASSED [ 48%]
+tests/test_model.py::test_supply_chain_role_flips_with_direction PASSED  [ 49%]
+tests/test_model.py::test_walk_forward_never_sees_the_test_year_or_later PASSED [ 50%]
+tests/test_model.py::test_models_beat_chance_when_there_is_signal PASSED [ 51%]
+tests/test_monitor.py::test_shrinkage_sits_between_own_record_and_relation_prior PASSED [ 53%]
+tests/test_monitor.py::test_walk_forward_uses_only_earlier_years_and_finds_the_strong_link PASSED [ 54%]
+tests/test_monitor.py::test_unseen_link_falls_back_to_relation_prior PASSED [ 55%]
+tests/test_monitor.py::test_alert_excess_score_and_unlinked_control PASSED [ 56%]
+tests/test_monitor.py::test_merge_log_keeps_existing_outcomes_and_scorecard_sign PASSED [ 57%]
+tests/test_monitor.py::test_news_keeps_only_headlines_that_name_the_firm PASSED [ 59%]
+tests/test_monitor.py::test_digest_and_watchlist_filter PASSED           [ 60%]
+tests/test_monitor.py::test_scored_live_alerts_feed_the_daily_refit PASSED [ 61%]
+tests/test_monitor.py::test_google_news_rss_is_parsed_and_quote_pages_dropped PASSED [ 62%]
+tests/test_options.py::test_implied_vol_recovers_the_input_volatility PASSED [ 63%]
+tests/test_options.py::test_atm_picks_nearest_expiry_after_exit_and_closest_call_put PASSED [ 65%]
+tests/test_options.py::test_straddle_return_uses_settlement_when_exit_did_not_trade PASSED [ 66%]
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs PASSED [ 67%]
+tests/test_product.py::test_neighbour_shock_raises_tomorrows_risk_and_is_attributed PASSED [ 68%]
+tests/test_product.py::test_chain_lists_next_hop_only_after_a_reaction PASSED [ 69%]
+tests/test_product.py::test_portfolio_resolves_tickers_flags_path_and_trims_only_direct_links PASSED [ 71%]
+tests/test_product.py::test_book_totals_count_offsetting_positions PASSED [ 72%]
+tests/test_product_tests.py::test_kupiec_and_christoffersen PASSED       [ 73%]
+tests/test_product_tests.py::test_probability_metrics_on_a_calibrated_forecast PASSED [ 74%]
+tests/test_product_tests.py::test_ahead_and_swing_windows PASSED         [ 75%]
+tests/test_product_tests.py::test_money_bands_cover_a_known_distribution PASSED [ 77%]
+tests/test_product_tests.py::test_mean_field_5d_exceeds_no_new_shocks PASSED [ 78%]
+tests/test_studies.py::test_market_model_recovers_beta_and_ar PASSED     [ 79%]
+tests/test_studies.py::test_detect_events_filters PASSED                 [ 80%]
+tests/test_studies.py::test_pairs_exclude_self_and_match_car PASSED      [ 81%]
+tests/test_studies.py::test_planted_effect_is_recovered_and_zero_effect_has_correct_size PASSED [ 83%]
+tests/test_studies.py::test_null_tests_centre_on_half PASSED             [ 84%]
+tests/test_studies.py::test_clustered_se_is_larger_when_pairs_share_dates PASSED [ 85%]
+tests/test_studies.py::test_balanced_hit_rate_removes_skew_and_sign_imbalance_bias PASSED [ 86%]
+tests/test_study.py::test_rule_a_sign_and_unrelated_dropped PASSED       [ 87%]
+tests/test_study.py::test_influence_se_matches_phase1_balanced_hit_rate PASSED [ 89%]
+tests/test_study.py::test_build_pairs_predicts_sign_times_mult_and_joins_year PASSED [ 90%]
+tests/test_study.py::test_paired_diff_of_a_graph_with_itself_is_zero PASSED [ 91%]
+tests/test_study.py::test_comove_graph_uses_only_the_previous_year PASSED [ 92%]
+tests/test_study.py::test_shuffle_keeps_degrees_and_embedding_graph_drops_same_firm PASSED [ 93%]
+tests/test_study.py::test_volatility_excess_is_positive_only_after_the_shock PASSED [ 95%]
+tests/test_trader_gaps.py::test_positions_map_futures_to_stock_and_skip_options PASSED [ 96%]
+tests/test_trader_gaps.py::test_earnings_radar_lists_holding_and_linked_reports PASSED [ 97%]
+tests/test_trader_gaps.py::test_intraday_flags_only_new_firm_specific_shocks PASSED [ 98%]
+tests/test_trader_gaps.py::test_news_drops_homonyms_and_holdings_filler PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs
+  /Users/parshvabora1817/captsone. /src/ripple/study/stats.py:41: RuntimeWarning: Mean of empty slice
+    m = x.mean()
+
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs
+tests/test_options.py::test_summary_relative_value_subtracts_both_legs_costs
+  /Users/parshvabora1817/captsone. /.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:142: RuntimeWarning: invalid value encountered in scalar divide
+    ret = ret.dtype.type(ret / rcount)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: /Users/parshvabora1817/captsone. /reports/capstone/data/pytest.xml -
+======================== 83 passed, 6 warnings in 5.48s ========================

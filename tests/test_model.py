@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from ripple.model import dataset, learn
+from ripple.models import dataset, learn
 
 
 def test_supply_chain_role_flips_with_direction():

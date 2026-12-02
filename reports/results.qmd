@@ -26,7 +26,7 @@ import pandas as pd
 import yaml
 from IPython.display import Image, Markdown
 
-from ripple.monitor import appdata
+from ripple.pipeline import appdata
 
 ROOT = Path("..")
 cfg = yaml.safe_load(open(ROOT / "configs" / "prototype.yaml"))

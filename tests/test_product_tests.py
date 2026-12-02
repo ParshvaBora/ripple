@@ -3,8 +3,9 @@
 import numpy as np
 import pandas as pd
 
-from ripple.model import product_tests as pt
-from ripple.monitor import bands, risk
+from ripple.models import product_tests as pt
+from ripple.risk import bands
+from ripple.risk import forecast as risk
 
 
 def test_kupiec_and_christoffersen():

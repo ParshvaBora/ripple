@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ripple.feasibility import events, power
+from ripple import events
+from ripple.studies import power
 
 HORIZONS = {"h5": [1, 5], "h20": [1, 20]}
 

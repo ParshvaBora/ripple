@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from ripple.feasibility.config import load_config
+from ripple.config import load_config
 
 CONFIG = Path(__file__).parents[1] / "configs" / "feasibility.yaml"
 

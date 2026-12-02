@@ -22,6 +22,7 @@ dependencies = [
     "streamlit==1.67.0",
     "pyvis==0.3.2",
     "scipy==1.18.1",
+    "authlib==1.6.5",
 ]
 
 [dependency-groups]
@@ -48,6 +49,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"reports/capstone/*" = ["E501"]  # report prose and figure labels are long strings
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

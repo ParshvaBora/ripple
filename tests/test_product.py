@@ -3,7 +3,9 @@
 import numpy as np
 import pandas as pd
 
-from ripple.monitor import notify, portfolio, risk
+from ripple.pipeline import notify
+from ripple.risk import forecast as risk
+from ripple.risk import portfolio
 
 
 def _sar():

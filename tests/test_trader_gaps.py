@@ -3,8 +3,8 @@
 import numpy as np
 import pandas as pd
 
-from ripple.graph.text import name_variants
-from ripple.monitor import brokers, earnings, intraday, news
+from ripple.data.company_text import name_variants
+from ripple.live import brokers, earnings, intraday, news
 
 
 def test_positions_map_futures_to_stock_and_skip_options():

@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app evaluate challengers refit sec-ciks restatement-count intraday
+.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app evaluate challengers refit sec-ciks restatement-count intraday capstone-report capstone-shots
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -13,12 +13,23 @@ test:
 	uv run pytest
 
 feasibility:
-	uv run python -m ripple.feasibility --config $(CONFIG)
+	uv run python -m ripple.studies.feasibility --config $(CONFIG)
 
 # Renders HTML + PDF (Typst) from the committed results/ files; needs Quarto installed.
 report:
 	uv run quarto render reports/feasibility.qmd
 	uv run quarto render reports/results.qmd
+
+# Capstone report (MIT-WPU format): .docx, plus .pdf through Pages on macOS. python-docx is
+# pulled in for this run only (not a project dependency). Run capstone-shots first with the
+# app running (make app) to refresh the screenshots.
+capstone-report:
+	uv run pytest -v --tb=no -p no:cacheprovider --junitxml=reports/capstone/data/pytest.xml tests > reports/capstone/data/pytest_output.txt || true
+	uv run python reports/capstone/measure.py
+	uv run --with python-docx==1.2.0 python reports/capstone/build.py --figures
+
+capstone-shots:
+	uv run python reports/capstone/screenshots.py http://localhost:8501
 
 # Loads ANTHROPIC_API_KEY from .env when present (never committed).
 ENV := $(if $(wildcard .env),--env-file .env,)
@@ -37,53 +48,53 @@ graph-trial:
 
 # P2 real event study on the frozen graph (refuses to run if graph/ no longer matches the lock).
 study:
-	uv run python -m ripple.study --config configs/prototype.yaml
+	uv run python -m ripple.studies --config configs/prototype.yaml
 
 # Pre-registered volatility spillover test (docs/DECISIONS.md).
 volatility:
-	uv run python -m ripple.study.volatility --config configs/prototype.yaml
+	uv run python -m ripple.studies.volatility --config configs/prototype.yaml
 
 # P3 learned model, walk-forward by year (same events as P2; graph lock checked).
 model:
-	uv run python -m ripple.model --config configs/prototype.yaml
+	uv run python -m ripple.models --config configs/prototype.yaml
 
 # P4 Exposure Monitor. app-data rebuilds evidence + simulated alerts from history;
 # scan is the daily job (also run by .github/workflows/monitor.yml).
 app-data:
-	uv run python -m ripple.monitor build
-	uv run python -m ripple.monitor calibrate
-	uv run python -m ripple.monitor backfill
+	uv run python -m ripple.pipeline build
+	uv run python -m ripple.pipeline calibrate
+	uv run python -m ripple.pipeline backfill
 
 scan:
-	uv run $(ENV) python -m ripple.monitor scan
+	uv run $(ENV) python -m ripple.pipeline scan
 
 # Scan and send the Telegram/email digest (settings from .env or Actions secrets).
 notify:
-	uv run $(ENV) python -m ripple.monitor scan --notify
+	uv run $(ENV) python -m ripple.pipeline scan --notify
 
 app:
 	uv run $(ENV) streamlit run app/ripple_app.py
 
 # Pre-registered product acceptance tests (docs/DECISIONS.md): calibration, AUC, swing backtest.
 evaluate:
-	uv run python -m ripple.model.product_tests
+	uv run python -m ripple.models.product_tests
 
 # ML / neural-net challengers, learning curve, post-cutoff graph gain (pre-registered).
 challengers:
-	uv run python -m ripple.model.challengers
+	uv run python -m ripple.models.challengers
 
 # SEC EDGAR: ticker -> CIK map for the filings card (needs SEC_USER_AGENT in .env).
 sec-ciks:
-	uv run $(ENV) python -m ripple.monitor.filings ciks
+	uv run $(ENV) python -m ripple.live.filings ciks
 
 # Feasibility count of 8-K Item 4.02 restatement warnings (needs SEC_USER_AGENT).
 restatement-count:
-	uv run $(ENV) python -m ripple.monitor.filings count
+	uv run $(ENV) python -m ripple.live.filings count
 
 # Monthly refit of the live model on all data to today (also .github/workflows/refit.yml).
 refit:
-	uv run python -m ripple.monitor refit
+	uv run python -m ripple.pipeline refit
 
 # Market-hours check (also run by .github/workflows/intraday.yml); prints, sends nothing.
 intraday:
-	uv run $(ENV) python -m ripple.monitor intraday --dry-run
+	uv run $(ENV) python -m ripple.pipeline intraday --dry-run

@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from ripple.feasibility.coverage import gate_g1, summarise, ticker_coverage
-from ripple.feasibility.data import parse_nifty200, parse_sp500
+from ripple.data.coverage import gate_g1, summarise, ticker_coverage
+from ripple.data.prices import parse_nifty200, parse_sp500
 
 G1 = {"min_tickers": 2, "min_years": 5, "max_missing": 0.05}
 

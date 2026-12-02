@@ -25,8 +25,8 @@ from pathlib import Path
 import pandas as pd
 from IPython.display import Markdown
 
-from ripple.feasibility import plots
-from ripple.feasibility.config import load_config
+from ripple.studies import feasibility_plots as plots
+from ripple.config import load_config
 
 ROOT = Path("..")
 cfg = load_config(ROOT / "configs" / "feasibility.yaml")

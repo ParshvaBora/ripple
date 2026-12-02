@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ripple.model import econ
+from ripple.models import econ
 
 
 def test_ewma_uses_only_past_returns():
