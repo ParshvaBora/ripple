@@ -49,8 +49,9 @@ h1, h2, h3 { letter-spacing: -0.02em; }
   border-bottom: 1px solid #efefe9; gap: 12px; }
 .r-row:last-child { border-bottom: none; }
 .r-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-.r-brand { font-size: 1.9rem; font-weight: 700; letter-spacing: -0.04em; color: #fff; margin: 4px 0 18px; }
+.r-brand { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.04em; color: #fff; margin: 4px 0 18px; }
 .r-brand span { color: var(--lime); }
+.r-brand b { color: var(--lime); font-weight: 700; }
 
 /* ---- buttons: pills ---- */
 .stButton button, .stLinkButton a, .stDownloadButton button, .stFormSubmitButton button {

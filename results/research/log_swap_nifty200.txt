@@ -1,0 +1,9 @@
+  0 cached, 765 to label with anthropic:claude-haiku-5-5
+  worst-case cost $0.25 (cap $3.00)
+  submitted batch msgbatch_01MDoygELbw4AHobhuV3EFHw (765 requests)
+  batch in_progress: 765 processing
+  batch in_progress: 765 processing
+  batch in_progress: 765 processing
+  batch in_progress: 765 processing
+  labelled 765/765 ok; cost ≈ $0.09
+nifty200: 765 swapped labels, 100.0% ok

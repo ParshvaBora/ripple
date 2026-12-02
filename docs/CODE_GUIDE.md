@@ -116,6 +116,17 @@ Every study was written into [docs/DECISIONS.md](DECISIONS.md) before it was run
 `build_graphs()` (the LLM graph plus the industry, embedding, co-movement and shuffled
 baselines); later steps reuse both.
 
+## 4b. Auditing the map without labels (research add-on)
+
+[research/graph_audit.py](../src/ripple/research/graph_audit.py) scores any version of the graph
+by its predictive validity (PVS): `Audit.pvs()` fits the graph Hawkes model walk-forward and
+returns its gain over the no-graph model. `rewire()` damages the graph by known amounts (E1),
+`scramble_types()` shuffles relation labels (E2), `confidence()` and `consistency()` compare
+equal-sized link subsets (E3, E4), `swap_labels()` re-asks the LLM with the firms swapped.
+`controls.py` runs the fairness checks. The order-swap filter
+([graph/refine.py](../src/ripple/graph/refine.py)) is research only; the app uses the original map.
+Command: `make audit`; output `results/research/`.
+
 ## 5. The models
 
 - [models/hawkes.py](../src/ripple/models/hawkes.py) — the propagation model the product uses.

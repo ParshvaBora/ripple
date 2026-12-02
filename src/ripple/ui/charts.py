@@ -289,7 +289,7 @@ UP, DOWN = "#3E8E1F", "#C8371F"
 
 
 def price_area(
-    s: pd.Series, base: float, intraday: bool, size: dict | None = None
+    s: pd.Series, base: float, intraday: bool, size: dict | None = None, marks: list | None = None
 ) -> alt.LayerChart:
     """Apple-Stocks-style price chart: line + soft area, green if above `base` (the
     previous close for 1D, the range's first price otherwise), dashed base line, hover
@@ -300,7 +300,8 @@ def price_area(
                previous close and draw the big-move lines at 2x (Ripple's big move).
       typical, bad   next-week typical swing and bad-week loss. Longer ranges get a
                cone over the next week from the last price: typical range shaded, the
-               bad-week level dashed."""
+               bad-week level dashed.
+    `marks` are the visitor's own price lines: [{"price", "note"}]."""
     col = UP if s.iloc[-1] >= base else DOWN
     d = pd.DataFrame({"t": s.index.tz_localize(None) if s.index.tz else s.index, "p": s.values})
     last_t, last_p = d["t"].iloc[-1], float(d["p"].iloc[-1])
@@ -356,6 +357,18 @@ def price_area(
             labels.append(
                 (last_p * (1 - bad), f"bad week -{100 * bad:.1f}%", STATUS["in path"], last_t)
             )
+    # own lines within reach of the price, so a far-off target does not flatten the chart
+    span = 3 * (max(levels) - min(levels)) or base * 0.1
+    for m in marks or []:
+        y0 = float(m["price"])
+        if min(levels) - span <= y0 <= max(levels) + span:
+            extra.append(
+                alt.Chart(pd.DataFrame({"y": [y0]}))
+                .mark_rule(color=INK, strokeWidth=1.5)
+                .encode(y="y:Q")
+            )
+            labels.append((y0, f"{m.get('note') or 'my line'} {y0:,.2f}", INK))
+    levels += [y0 for y0, *_ in labels]
     lo, hi = min(levels), max(levels)
     pad = (hi - lo) * 0.08 or hi * 0.01
     y = alt.Y(

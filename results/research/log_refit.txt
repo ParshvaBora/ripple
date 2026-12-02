@@ -1,0 +1,11 @@
+uv run python -m ripple.pipeline refit
+[sp500] downloading 485 tickers 2015-01-01..2026-12-03
+[sp500] 485 firms, 8716 source events from 2017-01-01
+[sp500] 485 firms, 8716 source events from 2017-01-01
+[sp500] calibrated: platt [-0.23628615065750844, 0.9378541193456407], bands {'stock': {'q68': 0.9365199112182436, 'q05': -1.6682266346164591}, 'book': {'q68': 0.9654903179983925, 'q05': -1.6483350484934967}, 'exposed': {'factor': 1.0, 'fitted_factor': 1.0292372182039824, 'z_clustered': 2.0685094881518804, 'z_clustered_out_of_sample': 1.1992457882608358}, 'fitted_on': '2015-12-01..2026-12-01'}
+[sp500] refit: 2015-12-01..2026-12-01 -> 2015-12-01..2026-12-01
+[nifty200] downloading 175 tickers 2015-01-01..2026-12-03
+[nifty200] 175 firms, 3126 source events from 2017-01-01
+[nifty200] 175 firms, 3126 source events from 2017-01-01
+[nifty200] calibrated: platt [-0.20643216519156699, 0.963807920174457], bands {'stock': {'q68': 0.9462271412710825, 'q05': -1.5693455928942137}, 'book': {'q68': 1.072320246103374, 'q05': -1.7302312966774624}, 'exposed': {'factor': 1.0, 'fitted_factor': 0.992051804590509, 'z_clustered': 0.292836825257267, 'z_clustered_out_of_sample': -1.1894922483534094}, 'fitted_on': '2015-12-14..2026-12-02'}
+[nifty200] refit: 2015-12-14..2026-12-01 -> 2015-12-14..2026-12-02

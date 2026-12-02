@@ -1,4 +1,4 @@
-# Setting up sign-in with Zerodha and Upstox
+# Setting up sign-in, alerts and saved accounts
 
 Ripple only **reads** holdings and open positions. It cannot place orders or move money,
 and it never sees the broker password (the broker's own login page handles that). Keys go
@@ -6,28 +6,6 @@ in `.env` (gitignored), never in git or chat.
 
 Without any keys the app still works: people can upload a holdings CSV, type a list, or
 try the sample book.
-
-## 1. Zerodha (Kite Connect)
-1. Go to https://developers.kite.trade and sign up for a developer account. This is a
-   separate login from your Zerodha trading account.
-2. **Create new app** → type **Personal** (free; Ripple needs no market data from
-   Zerodha).
-   - App name: `Ripple`
-   - Zerodha Client ID: your trading user ID
-   - Redirect URL: `http://localhost:8501/` (on a server: the app's public URL, with
-     the trailing slash)
-   - Postback URL: leave empty
-3. Copy the **API key** and **API secret** into `.env`:
-   ```
-   KITE_API_KEY=...
-   KITE_API_SECRET=...
-   ```
-4. Run `make app` → **Sign in with Zerodha** → log in on Zerodha's page → you land back
-   on your dashboard.
-
-**Limit:** a Kite Connect app works only for the account that created it. Other users
-see "The user is not enabled for the app". To open it to other users, email Kite
-Connect's compliance team with the product and a demo; they decide case by case.
 
 ## 2. Upstox
 1. Go to https://account.upstox.com/developer/apps → **New app**.
@@ -39,7 +17,7 @@ Connect's compliance team with the product and a demo; they decide case by case.
    UPSTOX_API_SECRET=...
    UPSTOX_REDIRECT_URI=http://localhost:8501/
    ```
-3. Run `make app` → **Sign in with Upstox**.
+3. Run `make app` → **Connect Upstox**.
 
 **Limit:** a standard Upstox app also authorises only its owner. Upstox sets up
 multi-client apps for platforms on request (its developer support / UpLink Business).
@@ -73,8 +51,7 @@ daily-scan commit refreshes the hosted data).
 What changes when hosted:
 - `RIPPLE_HOSTED=1`: holdings stay in each visitor's browser session and are never
   written to disk.
-- Broker sign-in: both brokers' apps are single-user (yours). If you want it on the
-  hosted app, add the public URL with the trailing slash as a redirect URL in the broker's
+- Upstox sign-in: the app is single-user (yours). If you want it on the hosted app, add the public URL with the trailing slash as a redirect URL in the broker's
   developer console, and add the keys plus `UPSTOX_REDIRECT_URI = "https://<app>.streamlit.app/"`
   to the Secrets box. Visitors other than you use the CSV upload or a typed list.
 - Prices and news come from Yahoo / Google News at request time; Yahoo sometimes
@@ -132,3 +109,35 @@ sign-in, such as Auth0 or Microsoft: swap the `[auth]` values for that provider'
 **Limit:** Streamlit Community Cloud has no permanent disk. Saved lists survive normal
 use but can be lost when the app is rebooted or rebuilt; durable storage would need a
 small database (e.g. Supabase or Firestore), not added yet.
+
+## Telegram bot
+Commands: /risk /today /shocks /stock /links /news /results /mute /help. Only the chat in
+`TELEGRAM_CHAT_ID` gets answers.
+- **On your computer:** put `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `RIPPLE_PORTFOLIO` in
+  `.env`, then `make bot`. Replies in about a second while it runs.
+- **On the hosted app:** add the same three lines to Streamlit **Settings → Secrets**. The bot
+  then runs while the app is awake (free apps sleep when nobody visits).
+- **GitHub:** `intraday.yml` checks the open market about every 30 minutes and also answers
+  waiting messages.
+- Try an answer without sending anything: `python -m ripple.pipeline.bot --try "/risk"`.
+
+## Email alerts (Gmail)
+1. https://myaccount.google.com/apppasswords → create one called `TheButterflyEffect` (needs
+   2-Step Verification on).
+2. GitHub repo → **Settings → Secrets and variables → Actions** → add:
+   `SMTP_HOST` = smtp.gmail.com, `SMTP_PORT` = 587, `SMTP_USER` = your Gmail address,
+   `SMTP_PASSWORD` = the app password, `EMAIL_TO` = where to send,
+   `RIPPLE_PORTFOLIO` = e.g. NVDA:30000, TATASTEEL:200000 (makes alerts about your shares).
+3. Test: **Actions → Daily scan → Run workflow**.
+
+## Permanent accounts (Supabase, free)
+Without this, saved portfolios on the hosted app are lost when Streamlit restarts it.
+1. https://supabase.com → new project → **SQL Editor** → run:
+   ```
+   create table user_docs (key text primary key, doc jsonb not null);
+   alter table user_docs enable row level security;
+   ```
+2. **Project Settings → API**: copy the project URL and the **service_role / secret** key.
+   Never put this key in git or in the browser.
+3. Streamlit **Settings → Secrets**: `SUPABASE_URL = "..."` and `SUPABASE_KEY = "..."` at the
+   very top, above the `[auth]` line.

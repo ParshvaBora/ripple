@@ -6,12 +6,15 @@ name: Market-hours check
 # Reads app_data/ from the last daily scan; commits nothing.
 on:
   schedule:
-    - cron: "30 5,8 * * 1-5"    # India: 11:00 and 14:00 IST
-    - cron: "30 16,19 * * 1-5"  # US: 11:30 and 14:30 EST (12:30, 15:30 EDT)
+    - cron: "7,37 4-9 * * 1-5"    # India session: 09:37 to 15:07 IST, every 30 minutes
+    - cron: "7,37 14-20 * * 1-5"  # US session, every 30 minutes (GitHub may run it late)
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: intraday
 
 jobs:
   check:
@@ -21,10 +24,26 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install dependencies (locked)
         run: uv sync --locked
+      - name: Remember which shocks were already sent
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/private/intraday_sent.json
+            data/private/users/telegram-bot.json
+          key: intraday-sent-${{ github.run_id }}
+          restore-keys: intraday-sent-
+      - name: Answer waiting bot messages
+        run: uv run python -m ripple.pipeline.bot --once
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RIPPLE_PORTFOLIO: ${{ secrets.RIPPLE_PORTFOLIO }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
       - name: Check the open market
         run: |
           if [ "$(date -u +%H)" -lt 12 ]; then M=nifty200; else M=sp500; fi
-          uv run python -m ripple.pipeline intraday --market "$M" --lookback 3
+          uv run python -m ripple.pipeline intraday --market "$M" --lookback 8
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -34,3 +53,5 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           RIPPLE_PORTFOLIO: ${{ secrets.RIPPLE_PORTFOLIO }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}

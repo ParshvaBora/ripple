@@ -86,7 +86,7 @@ def text(shocks: pd.DataFrame, hits: pd.DataFrame, names: dict, market: str) -> 
     tz = "Asia/Kolkata" if market == "nifty200" else "US/Eastern"
     at = pd.Timestamp(keep["as_of"].iloc[0]).tz_convert(tz)
     e = html.escape
-    lines = [f"<b>Ripple, during the session</b> (prices delayed, as of {at:%H:%M} {at:%Z})"]
+    lines = [f"<b>Shock during the session</b> (prices delayed, as of {at:%H:%M} {at:%Z})"]
     for r in keep.itertuples():
         lines.append(
             f"\n<b>{e(r.ticker)}</b> {e(names.get(r.ticker, ''))}: "

@@ -1,0 +1,16 @@
+[nifty200] 175 firms, 3118 source events from 2017-01-01
+{'test': 'E4 order-swap consistency', 'subset': 'consistent', 'seed': 0, 'pvs': np.float64(5.232521881785363e-05), 't': np.float64(2.0789147579787115), 'edges': 288, 'secs': 27.910624980926514}
+{'test': 'E4 order-swap consistency', 'subset': 'inconsistent', 'seed': 0, 'pvs': np.float64(2.690448539192463e-05), 't': np.float64(1.2997287734651972), 'edges': 288, 'secs': 21.007198810577393}
+{'test': 'E4 order-swap consistency', 'subset': 'consistent', 'seed': 1, 'pvs': np.float64(7.654966411168124e-05), 't': np.float64(2.804278669595301), 'edges': 288, 'secs': 21.812662601470947}
+{'test': 'E4 order-swap consistency', 'subset': 'inconsistent', 'seed': 1, 'pvs': np.float64(2.690448539192463e-05), 't': np.float64(1.2997287734651972), 'edges': 288, 'secs': 19.568105936050415}
+{'test': 'E4 order-swap consistency', 'subset': 'consistent', 'seed': 2, 'pvs': np.float64(8.476518397660306e-05), 't': np.float64(2.9167066948725227), 'edges': 288, 'secs': 24.856137990951538}
+{'test': 'E4 order-swap consistency', 'subset': 'inconsistent', 'seed': 2, 'pvs': np.float64(2.690448539192463e-05), 't': np.float64(1.2997287734651972), 'edges': 288, 'secs': 17.44040608406067}
+                        test           subset  seed       pvs         t  edges       secs  universe  share_consistent
+0  E4 order-swap consistency       consistent     0  0.000052  2.078915    288  27.910625  nifty200               NaN
+1  E4 order-swap consistency     inconsistent     0  0.000027  1.299729    288  21.007199  nifty200               NaN
+2  E4 order-swap consistency       consistent     1  0.000077  2.804279    288  21.812663  nifty200               NaN
+3  E4 order-swap consistency     inconsistent     1  0.000027  1.299729    288  19.568106  nifty200               NaN
+4  E4 order-swap consistency       consistent     2  0.000085  2.916707    288  24.856138  nifty200               NaN
+5  E4 order-swap consistency     inconsistent     2  0.000027  1.299729    288  17.440406  nifty200               NaN
+6           E4 refined graph       full graph     0  0.000143  3.764218    765  24.318287  nifty200          0.623529
+7           E4 refined graph  consistent only     0  0.000138  4.080651    477  23.242784  nifty200          0.623529

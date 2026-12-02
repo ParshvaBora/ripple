@@ -1,4 +1,4 @@
-.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app evaluate challengers refit sec-ciks restatement-count intraday capstone-report capstone-shots
+.PHONY: setup lint test feasibility report graph graph-trial study volatility model app-data scan notify app evaluate challengers refit sec-ciks restatement-count intraday capstone-report capstone-shots audit bot
 
 CONFIG ?= configs/feasibility.yaml
 
@@ -83,6 +83,10 @@ evaluate:
 challengers:
 	uv run python -m ripple.models.challengers
 
+# Telegram bot that answers commands (needs TELEGRAM_* in .env). Ctrl-C to stop.
+bot:
+	uv run $(ENV) python -m ripple.pipeline.bot
+
 # SEC EDGAR: ticker -> CIK map for the filings card (needs SEC_USER_AGENT in .env).
 sec-ciks:
 	uv run $(ENV) python -m ripple.live.filings ciks
@@ -98,3 +102,14 @@ refit:
 # Market-hours check (also run by .github/workflows/intraday.yml); prints, sends nothing.
 intraday:
 	uv run $(ENV) python -m ripple.pipeline intraday --dry-run
+
+# Research add-on: label-free predictive-validity audit of the LLM graph (docs/DECISIONS.md).
+# swap-labels calls the LLM (needs ANTHROPIC_API_KEY, under the config's spend cap).
+audit:
+	for m in sp500 nifty200; do \
+	  uv run python -m ripple.research.graph_audit sensitivity --market $$m && \
+	  uv run python -m ripple.research.graph_audit confidence --market $$m && \
+	  uv run $(ENV) python -m ripple.research.graph_audit swap-labels --market $$m && \
+	  uv run python -m ripple.research.graph_audit consistency --market $$m && \
+	  uv run python -m ripple.research.graph_audit existence --market $$m && \
+	  uv run python -m ripple.research.graph_audit refined --market $$m; done

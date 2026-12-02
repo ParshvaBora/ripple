@@ -87,7 +87,7 @@ def main() -> None:
         stderr=subprocess.DEVNULL,
     )
     try:
-        time.sleep(3)
+        time.sleep(10)  # Chrome can be slow to open its port
         asyncio.run(shoot(base))
     finally:
         chrome.terminate()

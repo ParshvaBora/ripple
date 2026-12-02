@@ -27,7 +27,7 @@ from ripple.data import prices as data
 from ripple.graph import freeze
 from ripple.live import news
 from ripple.models import hawkes as hk
-from ripple.pipeline import alerts, history, notify
+from ripple.pipeline import alerts, bot, history, notify
 from ripple.risk import bands, evidence, portfolio
 from ripple.risk import forecast as risk
 from ripple.studies.direction import build_graphs, load_prices, prepare
@@ -364,6 +364,10 @@ def run_intraday(cfg, fcfg, u, dry_run: bool, lookback_h: float) -> None:
         close, index, beta, r["sigma_pct"], pd.Timedelta(hours=lookback_h), mw
     )
     print(f"[{u}] intraday: {len(shocks)} new shocks, market-wide day: {market_wide}")
+    seen_file = Path("data/private/intraday_sent.json")  # kept between runs (Actions cache)
+    seen = json.loads(seen_file.read_text()) if seen_file.exists() else []
+    stamp = lambda t: f"{pd.Timestamp(close.index.max()).date()} {t}"  # noqa: E731
+    shocks = shocks[[stamp(t) not in seen for t in shocks["ticker"]]]
     if market_wide or shocks.empty:
         return
     book = set()
@@ -380,8 +384,14 @@ def run_intraday(cfg, fcfg, u, dry_run: bool, lookback_h: float) -> None:
     if dry_run:
         print(msg)
         return
-    print(notify.send_telegram(msg))
-    print(notify.send_email(msg, "Ripple: shock during the session"))
+    if bot.muted():
+        print("alerts are muted from the bot")
+        return
+    buttons = [[(f"{t.removesuffix('.NS')} links", f"links {t}")] for t in shocks["ticker"][:3]]
+    print(notify.send_telegram(msg, buttons + notify.MENU))
+    print(notify.send_email(msg, f"{notify.BRAND}: shock during the session"))
+    seen_file.parent.mkdir(parents=True, exist_ok=True)
+    seen_file.write_text(json.dumps((seen + [stamp(t) for t in shocks["ticker"]])[-400:]))
 
 
 def main(argv=None) -> int:

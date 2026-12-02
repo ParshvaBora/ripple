@@ -1,12 +1,11 @@
-"""Ripple - `make app` (streamlit run app/ripple_app.py).
+"""TheButterflyEffect - `make app` (streamlit run app/ripple_app.py).
 
 Reads committed files (graph/, app_data/, results/prototype/), live headlines (Google
-News, Yahoo) and, once you connect, your Zerodha or Upstox holdings (read-only). Look:
+News, Yahoo) and, once you connect, your Upstox holdings (read-only). Look:
 app/theme.css + .streamlit/config.toml; charts: ripple.ui.charts. Setting up the
 broker logins: docs/SETUP.md. Analytics only, not investment advice.
 """
 
-import hashlib
 import json
 import os
 import re
@@ -22,8 +21,8 @@ from pyvis.network import Network
 # src/ on the path; locally `uv run` has already installed it and this is a no-op.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from ripple.live import brokers, earnings, filings, news, quotes
-from ripple.pipeline import appdata
+from ripple.live import brokers, earnings, filings, news, quotes, userstore
+from ripple.pipeline import appdata, bot
 from ripple.risk import bands, portfolio, propagation
 from ripple.risk import forecast as risk
 from ripple.ui import charts, plain
@@ -34,28 +33,26 @@ MARKET_NAME = {"sp500": "US", "nifty200": "India"}
 INDEX = {"sp500": "^GSPC", "nifty200": "^NSEI"}
 RES = ROOT / "results" / "prototype"
 PRIVATE = ROOT / "data" / "private"  # gitignored (data/)
-SAVED_BOOK, PROFILE = PRIVATE / "holdings.csv", PRIVATE / "profile.json"
+SAVED_BOOK, USERS = PRIVATE / "holdings.csv", PRIVATE / "users"
 # Shared server (Streamlit Cloud mounts the repo at /mount/src): never save to its disk
 # except per signed-in account.
 HOSTED = os.environ.get("RIPPLE_HOSTED") == "1" or Path("/mount/src").exists()
 SAMPLE = "AMD:20000, NVDA:30000, DELL:15000, TATASTEEL:200000, JSWSTEEL:150000"
-DISCLAIMER = (
-    "Analytics only, not investment advice. Ripple sizes risk and shows which firms are "
-    "linked; it does not predict price direction."
-)
+BRAND = "TheButterflyEffect"
+BRAND_HTML = '<div class="r-brand">The<b>Butterfly</b>Effect<span>.</span></div>'
+DISCLAIMER = "Analytics only, not investment advice. It sizes risk, not price direction."
 PAGES = {
-    "home": ":material/space_dashboard: My ripple risk",
+    "home": ":material/space_dashboard: My risk",
+    "book": ":material/account_balance_wallet: My portfolio",
     "stocks": ":material/candlestick_chart: Stocks",
     "news": ":material/newspaper: News",
     "event": ":material/waves: Event ripple",
     "shocks": ":material/bolt: Today's shocks",
-    "map": ":material/hub: Ripple map",
-    "score": ":material/verified: Scorecard",
-    "method": ":material/menu_book: Evidence & method",
-}
+}  # the proof pages live behind the small "About & evidence" link, not in the menu
+ABOUT_LINKS = {"about", "map", "score", "method"}  # old bookmarks still open it
 STATUS_PILL = {"in path": "red", "watch": "amber", "normal": ""}
 st.set_page_config(
-    page_title="Ripple",
+    page_title=BRAND,
     page_icon=":material/waves:",
     layout="wide",
     initial_sidebar_state="auto",  # open on a computer, closed on a phone
@@ -170,6 +167,15 @@ ALL_RISK = pd.concat(
 )
 ALL_ALERTS = pd.concat([DATA[m]["alerts"] for m in MARKETS], ignore_index=True)
 AS_OF = ALL_RISK["as_of"].max() if len(ALL_RISK) else None
+
+
+@st.cache_resource
+def telegram_bot() -> bool:
+    """One background bot per server, only where TELEGRAM_* secrets are set (hosted app)."""
+    return bot.start_background() if HOSTED else False
+
+
+telegram_bot()
 
 
 # ---------------- small helpers ----------------
@@ -291,6 +297,10 @@ def open_event(ticker: str, day) -> None:
     ss["page"] = "event"
 
 
+def open_about() -> None:
+    ss["page"] = None
+
+
 def trading_day_of(local: pd.Timestamp, india: bool):
     """A headline after the close can only move prices the next session."""
     close = (15, 30) if india else (16, 0)
@@ -333,93 +343,134 @@ def on_this_computer() -> bool:
     return not HOSTED and host in ("localhost", "127.0.0.1", "[::1]")
 
 
-def store() -> tuple[Path, Path] | None:
-    """Where this visitor's list is saved: under their account (a hash of the e-mail, so
-    no address is written to disk), on this computer when run locally, else nowhere
-    (it lives only in this browser tab)."""
+def user_key() -> str | None:
+    """Where this visitor's data is saved: their account, else this computer when run
+    locally, else nowhere (it lives only in this browser tab)."""
     who = account()
     if who:
-        d = PRIVATE / "users" / hashlib.sha256(who.lower().encode()).hexdigest()[:24]
-        return d / "holdings.csv", d / "profile.json"
-    if on_this_computer():
-        return SAVED_BOOK, PROFILE
-    return None
+        return userstore.key_of(who)
+    return "this-computer" if on_this_computer() else None
+
+
+def remember() -> None:
+    """Save holdings, watchlist and price lines for this visitor."""
+    key = user_key()
+    if not key or ss.get("signed_in") == "sample":
+        return
+    h = ss.get("book_df")
+    doc = {
+        "holdings": h.to_dict("records") if h is not None else [],
+        "source": ss.get("signed_in"),
+        "user": ss.get("user", ""),
+        "watch_extra": ss.get("watch_extra", []),
+        "watch_hidden": ss.get("watch_hidden", []),
+        "levels": ss.get("levels", {}),
+    }
+    try:
+        userstore.save(key, doc, USERS)
+    except Exception:  # storage down or read-only: keep it in the session
+        st.toast("Could not save just now; your changes last for this visit.")
+
+
+def restore() -> None:
+    """Returning visitor: bring back what they saved."""
+    key = user_key()
+    if not key:
+        return
+    try:
+        doc = userstore.load(key, USERS)
+    except Exception:
+        ss["book_msg"] = "Could not reach your saved data just now. Try again in a minute."
+        return
+    if not doc and key == "this-computer" and SAVED_BOOK.exists():  # older save format
+        doc = {"holdings": pd.read_csv(SAVED_BOOK).to_dict("records"), "source": "a saved list"}
+    for k in ("watch_extra", "watch_hidden", "levels"):
+        if k in doc:
+            ss[k] = doc[k]
+    if doc.get("holdings"):
+        ss["book_df"] = pd.DataFrame(doc["holdings"])[["ticker", "value"]]
+        ss["signed_in"], ss["user"] = doc.get("source") or "a saved list", doc.get("user", "")
+    elif key == "this-computer" and os.environ.get("RIPPLE_PORTFOLIO"):
+        ss["book_df"] = portfolio.read(os.environ["RIPPLE_PORTFOLIO"])
+        ss["signed_in"], ss["user"] = ".env", ""
 
 
 # ---------------- sign-in: broker login, file, typed or sample holdings ----------------
 def sign_in(h: pd.DataFrame, source: str, user: str = "", skipped=()) -> None:
     ss["book_df"] = h[["ticker", "value"]].reset_index(drop=True)
     ss["signed_in"], ss["user"] = source, user
-    ss.pop("signed_out", None)
-    p = store()
-    if p and source != "sample":  # this account / this computer only (never committed)
-        try:
-            p[0].parent.mkdir(parents=True, exist_ok=True)
-            ss["book_df"].to_csv(p[0], index=False)
-            p[1].write_text(json.dumps({"source": source, "user": user}))
-        except OSError:  # read-only disk: keep it in the session only
-            pass
+    remember()
     msg = f"{len(h)} holdings and open positions loaded from {source}."
     if skipped:
         msg += " Not covered: " + ", ".join(skipped) + "."
     ss["book_msg"] = msg
 
 
-def sign_out() -> None:
-    """Clear the list. Locally the saved file goes too; a signed-in account keeps its list
-    for next time and is logged out of Google."""
-    for k in ("book_df", "signed_in", "user"):
-        ss.pop(k, None)
+def leave() -> None:
+    """Forget this visit. Google users are signed out (their saved data stays in their
+    account); locally the saved copy on this computer is deleted too."""
     if account():
         ss["logout"] = True
     elif on_this_computer():
-        for f in (SAVED_BOOK, PROFILE):
-            f.unlink(missing_ok=True)
-    ss["signed_out"] = True
+        userstore.delete("this-computer", USERS)
+        SAVED_BOOK.unlink(missing_ok=True)
+    for k in ("book_df", "signed_in", "user", "watch_extra", "watch_hidden", "levels"):
+        ss.pop(k, None)
+    ss["restored"] = True  # do not load it straight back
+
+
+def own_book() -> None:
+    """From the sample back to the visitor's own saved list, or the first screen."""
+    for k in ("book_df", "signed_in", "user"):
+        ss.pop(k, None)
+    restore()
+
+
+def delete_data() -> None:
+    """Delete everything saved for this visitor, then start over."""
+    key = user_key()
+    if key:
+        userstore.delete(key, USERS)
+    for k in ("book_df", "signed_in", "user", "watch_extra", "watch_hidden", "levels"):
+        ss.pop(k, None)
 
 
 if ss.pop("logout", False):
     st.logout()
 
 
-def change_holdings() -> None:
-    ss["signed_in"] = None
-    ss["signed_out"] = True
-
-
 qp = st.query_params
 if qp.get("page") == "privacy":  # public privacy notice (linked from Google's consent screen)
     st.markdown(
-        "## Ripple - privacy notice\n"
-        "- **Google sign-in** gives Ripple your name and e-mail address. They are used only to "
-        "keep your holdings list under your account; the list is stored in a folder named by a "
-        "one-way hash of your e-mail, so the address itself is not written to disk.\n"
-        "- **Without signing in**, holdings you enter stay in your browser session and are not "
-        "saved on the server.\n"
-        "- **Broker import** (Zerodha, Upstox) is read-only; access tokens stay in memory and are "
-        "never stored.\n"
-        "- Ripple has no ads or tracking and never sells or shares your data. Prices, news and "
-        "filings are fetched from public sources (Yahoo Finance, Google News, SEC EDGAR).\n"
-        "- The free host's disk is not permanent, so saved lists can be lost on a restart.\n"
-        "- Questions or deletion requests: open an issue at "
-        "https://github.com/ParshvaBora/ripple/issues.\n\n"
-        "Ripple is a student research project. Analytics only, not investment advice."
+        f"## {BRAND} - privacy notice\n"
+        "- **Google sign-in** gives us your name and e-mail address. They are used only to "
+        "keep your holdings, watchlist and price lines under your account, filed under a "
+        "one-way hash of your e-mail.\n"
+        "- **Without signing in**, nothing you enter is saved on the server.\n"
+        "- **Upstox import** is read-only; access tokens stay in memory and are never stored.\n"
+        "- No ads, no tracking, and your data is never sold or shared. Prices, news and "
+        "filings come from public sources (Yahoo Finance, Google News, SEC EDGAR).\n"
+        "- **Delete everything:** My portfolio → Delete my saved data.\n"
+        "- Saved data can be lost if the free host restarts.\n"
+        "- Questions: open an issue at https://github.com/ParshvaBora/ripple/issues.\n\n"
+        "A student research project. Analytics only, not investment advice."
     )
     st.stop()
 if qp.get("page") in PAGES:  # deep link, e.g. ?page=stocks (bookmarks, report screenshots)
     ss["page"] = qp["page"]
     del st.query_params["page"]
+elif qp.get("page") in ABOUT_LINKS:
+    ss["page"] = None
+    del st.query_params["page"]
+if not ss.get("restored"):  # once per visit
+    ss["restored"] = True
+    if qp.get("demo") != "1":
+        restore()
 if qp.get("demo") == "1" and "signed_in" not in ss:  # ?demo=1 opens with the sample book
     sign_in(portfolio.read(SAMPLE), "sample")
     del st.query_params["demo"]
 try:
-    if "request_token" in qp and brokers.configured()["zerodha"]:
-        key, sec = os.environ["KITE_API_KEY"], os.environ["KITE_API_SECRET"]
-        s = brokers.kite_session(key, sec, qp["request_token"], full=True)
-        h, skipped = brokers.kite_book(key, s["access_token"])
-        sign_in(h, "Zerodha", s.get("user_shortname") or s.get("user_name", ""), skipped)
-        st.query_params.clear()
-    elif qp.get("state") == "upstox" and "code" in qp and brokers.configured()["upstox"]:
+    if qp.get("state") == "upstox" and "code" in qp and brokers.configured()["upstox"]:
         cid, sec = os.environ["UPSTOX_API_KEY"], os.environ["UPSTOX_API_SECRET"]
         uri = os.environ.get("UPSTOX_REDIRECT_URI", "http://localhost:8501/")
         s = brokers.upstox_session(qp["code"], cid, sec, uri, full=True)
@@ -429,16 +480,6 @@ try:
 except Exception as e:  # show the broker's error, keep the app usable
     ss["book_msg"] = f"Broker sign-in failed: {e}"
     st.query_params.clear()
-
-_saved = store()
-if "signed_in" not in ss and not ss.get("signed_out") and _saved:  # returning visitor
-    if _saved[0].exists():
-        prof = json.loads(_saved[1].read_text()) if _saved[1].exists() else {}
-        ss["book_df"] = pd.read_csv(_saved[0])[["ticker", "value"]]
-        ss["signed_in"], ss["user"] = prof.get("source", "a saved list"), prof.get("user", "")
-    elif on_this_computer() and os.environ.get("RIPPLE_PORTFOLIO"):
-        ss["book_df"] = portfolio.read(os.environ["RIPPLE_PORTFOLIO"])
-        ss["signed_in"], ss["user"] = ".env", ""
 
 
 def proof_numbers() -> list[tuple[str, str]]:
@@ -477,17 +518,15 @@ def welcome() -> None:
     left, right = st.columns([1.05, 1], gap="medium")
     with left:
         with st.container(key="dark_hero"):
-            html('<div class="r-brand">ripple<span>.</span></div>')
+            html(BRAND_HTML)
             html(
                 '<p class="r-greet" style="color:#f1f1ec">See which of your stocks a shock '
                 "elsewhere will hit, and what a bad week could cost you.</p>"
             )
             st.markdown(
-                "- When a stock jumps or crashes, Ripple shows which of **your** holdings are "
-                "linked to it (competitor, supplier, customer) and whether they have moved yet\n"
-                "- A typical week and a bad week (1 in 20) for each holding and your whole book, "
-                "in rupees or dollars\n"
-                "- Results dates of linked firms, live news and an alert when a link is shocked"
+                "- Which of **your** holdings a shock reaches, and why\n"
+                "- What a typical and a bad week could cost you\n"
+                "- Live alerts, news and results dates of linked firms"
             )
             html(
                 pill("Read-only", "lime")
@@ -507,59 +546,40 @@ def welcome() -> None:
     with right, st.container(key="card_connect"):
         who = account()
         if AUTH and not who:
-            st.markdown("### Sign in")
-            st.caption(
-                "Sign in so your holdings are saved to your account and only you see them. "
-                "Without signing in they stay in this browser tab and are gone when you close it."
-            )
+            st.markdown("### Sign in to save your portfolio")
             st.button(
                 "Continue with Google",
                 on_click=st.login,
                 type="primary",
                 icon=":material/account_circle:",
                 key="google_login",
-            )
-            st.divider()
-        elif who:
-            html(pill(f"Signed in as {who}", "lime"))
-        st.markdown("### Connect your portfolio")
-        st.caption(
-            "Read-only: Ripple reads holdings and open positions. It cannot place orders "
-            "or move money, and it never sees your broker password."
-        )
-        cfg = brokers.configured()
-        c1, c2 = st.columns(2)
-        if cfg["zerodha"]:
-            c1.link_button(
-                "Sign in with Zerodha",
-                brokers.kite_login_url(os.environ["KITE_API_KEY"]),
-                type="primary",
-                icon=":material/login:",
                 width="stretch",
             )
+            st.caption("Keeps your holdings, watchlist and price lines for next time.")
+            st.markdown("#### Or continue as a guest")
+        elif who:
+            a, b = st.columns([3, 1], vertical_alignment="center")
+            a.markdown(pill(f"Signed in as {who}", "lime"), unsafe_allow_html=True)
+            b.button("Sign out", on_click=leave, key="welcome_out", width="stretch")
+            st.markdown("### Last step: add your portfolio")
         else:
-            c1.button("Zerodha (not set up)", disabled=True, width="stretch")
-        if cfg["upstox"]:
-            c2.link_button(
-                "Sign in with Upstox",
+            st.markdown("### Add your portfolio")
+        if brokers.configured()["upstox"]:
+            st.link_button(
+                "Connect Upstox",
                 brokers.upstox_login_url(
                     os.environ["UPSTOX_API_KEY"],
                     os.environ.get("UPSTOX_REDIRECT_URI", "http://localhost:8501/"),
                 ),
-                type="primary",
-                icon=":material/login:",
+                icon=":material/link:",
                 width="stretch",
             )
-        else:
-            c2.button("Upstox (not set up)", disabled=True, width="stretch")
-        if not all(cfg.values()):
-            st.caption("Broker sign-in needs API keys in `.env`: see docs/SETUP.md.")
+            st.caption("Read-only: it can never trade, and we never see your password.")
         st.markdown("**Or bring your holdings another way**")
         t1, t2, t3 = st.tabs(["Upload a file", "Type them", "Try a sample"])
         with t1:
             up = st.file_uploader(
-                "Holdings CSV downloaded from Kite, Console, Upstox or any spreadsheet "
-                "(a symbol column and a current value, or quantity and last price)",
+                "Holdings CSV from your broker or a spreadsheet (symbol + value)",
                 type=["csv"],
             )
             if up is not None:
@@ -592,14 +612,12 @@ def welcome() -> None:
             if st.button("Explore with the sample book", type="primary", key="sample_go"):
                 sign_in(portfolio.read(SAMPLE), "sample")
                 st.rerun()
-        where = store()
         st.caption(
-            "Your list is saved to your account; nobody else signing in can see it."
+            "Saved to your account; only you can see it."
             if account()
-            else "Your list stays in this browser session and in data/private/ on this "
-            "computer (never committed)."
-            if where
-            else "Your list stays in this browser tab only; nothing is saved on the server."
+            else "Saved on this computer only."
+            if user_key()
+            else "Guests: nothing is saved; it disappears when you close this tab."
         )
 
 
@@ -617,33 +635,58 @@ def my_book() -> tuple[pd.DataFrame, dict]:
 
 # ---------------- sidebar ----------------
 with st.sidebar:
-    html('<div class="r-brand">ripple<span>.</span></div>')
-    page = st.radio(
-        "Menu", list(PAGES), format_func=PAGES.get, key="page", label_visibility="collapsed"
+    html(BRAND_HTML)
+    page = (
+        st.radio(
+            "Menu", list(PAGES), format_func=PAGES.get, key="page", label_visibility="collapsed"
+        )
+        or "about"
     )
     st.write("")
-    u = st.selectbox(
-        "Market for the map, shocks and scorecard",
-        MARKETS,
-        format_func={"sp500": "S&P 500 (US)", "nifty200": "Nifty 200 + mid/small caps (India)"}.get,
-    )
-    who = ss.get("user") or ""
-    html(
-        f'<p class="r-side-note">Holdings from <b>{ss["signed_in"]}</b>'
-        + (f" · {who}" if who else "")
-        + (f"<br>Account: {account()}" if account() else "")
-        + "</p>"
-    )
-    c1, c2 = st.columns(2)
-    c1.button("Holdings", on_click=change_holdings, width="stretch", icon=":material/edit:")
-    c2.button("Sign out", on_click=sign_out, width="stretch", icon=":material/logout:")
-    if AS_OF:
+    me = account()
+    if me:
         html(
-            f'<p class="r-side-note">Data to the close on {AS_OF}; refreshed after every close.</p>'
+            f'<p class="r-side-note">Signed in as<br><b>{st.user.get("name") or me}</b><br>{me}</p>'
         )
+        st.button("Sign out", on_click=leave, width="stretch", icon=":material/logout:")
+    elif AUTH:
+        html('<p class="r-side-note"><b>Guest</b> · nothing is saved</p>')
+        st.button(
+            "Sign in with Google",
+            on_click=st.login,
+            type="primary",
+            width="stretch",
+            icon=":material/account_circle:",
+            help="Guest holdings do not carry over: add them again after signing in.",
+        )
+    if ss["signed_in"] == "sample":
+        html('<p class="r-side-note">Showing the sample portfolio</p>')
+        st.button(
+            "Use my own portfolio",
+            on_click=own_book,
+            width="stretch",
+            icon=":material/restart_alt:",
+        )
+    elif not me:
+        st.button("Start over", on_click=leave, width="stretch", icon=":material/restart_alt:")
+    if AS_OF:
+        html(f'<p class="r-side-note">Data to the close on {AS_OF}</p>')
     html(f'<p class="r-side-note">{DISCLAIMER}</p>')
-d = DATA[u]
-alerts = d["alerts"]
+
+
+def market_pick(key: str) -> str:
+    """Market switch for the pages that show one market at a time (default: where most of
+    the visitor's holdings are)."""
+    own = [plain.market_of(x) for x in my_book()[0].get("ticker", [])]
+    return st.segmented_control(
+        "Market",
+        MARKETS,
+        format_func={"sp500": "US", "nifty200": "India"}.get,
+        default=max(MARKETS, key=own.count),
+        required=True,
+        key=key,
+        label_visibility="collapsed",
+    )
 
 
 def part_of_day() -> str:
@@ -654,7 +697,7 @@ def part_of_day() -> str:
 # ---------------- pages ----------------
 if page == "home":
     t, summ = my_book()
-    first = (ss.get("user") or "").split(" ")[0]
+    first = (ss.get("user") or (st.user.get("name") if account() else "") or "").split(" ")[0]
     if not summ:
         header(f"Good {part_of_day()}")
         st.warning("No risk file yet: run `make scan`.")
@@ -708,14 +751,6 @@ if page == "home":
             + pill(f"book {plain.money(f['gross'], mk)}", "ghost")
             + pill("holdings move together" if together else "holdings partly offset", "ghost")
         )
-        st.caption(
-            f"Added up holding by holding the bad week is {plain.money(f['sum_bad_week'], mk)}"
-            + (
-                "; your holdings move together, so they barely offset each other."
-                if together
-                else "; the gap is how much your holdings offset each other."
-            )
-        )
     with c2, st.container(key="lime_path", height="stretch"):
         html(pill("IN THE RIPPLE'S PATH", "deep"))
         html(
@@ -762,10 +797,7 @@ if page == "home":
     with c2, st.container(key="card_chance", height="stretch"):
         title("bolt", "Chance of a big move tomorrow")
         st.altair_chart(charts.chance_bars(t), width="stretch", theme=None)
-        st.caption(
-            "Bar = tomorrow, black tick = its usual chance. A big move = more than twice the "
-            "stock's normal daily move beyond the market."
-        )
+        st.caption("Bar = tomorrow, black tick = usual. Big = over 2× a normal day.")
     with c3, st.container(key="card_results", height="stretch"):
         title("event", "Results coming up")
         own = list(t["ticker"])
@@ -785,81 +817,25 @@ if page == "home":
                     for r in rd.head(6).itertuples()
                 )
             )
-            st.caption("A results day is a scheduled shock for every firm linked to it.")
 
-    # row 3: the holdings table
-    with st.container(key="card_table"):
-        title("table_rows", "Your holdings")
-        st.dataframe(
-            pd.DataFrame(
-                {
-                    "holding": [
-                        label(x) + (" (short)" if v < 0 else "")
-                        for x, v in zip(t["ticker"], t["value"], strict=True)
-                    ],
-                    "status": t["status"],
-                    "chance tomorrow": [
-                        f"{100 * p:.0f}% (usually {100 * q:.0f}%)"
-                        for p, q in zip(t["p_1d"], t["p_usual"], strict=True)
-                    ],
-                    "big move means": [f"more than ±{2 * s:.1f}%" for s in t["daily_move_pct"]],
-                    "within 5 days": [f"{100 * p:.0f}%" for p in t["p_5d"]],
-                    "typical week": ["±" + x for x in t["typical_txt"]],
-                    "bad week could lose": [
-                        x + (f" (+{w:.0f}% linked shock)" if w > 0 else "")
-                        for x, w in zip(t["bad_week_txt"], t["widened_pct"], strict=True)
-                    ],
-                    "trim to usual risk": [f"{x:.0f}%" if x >= 5 else "-" for x in t["trim_pct"]],
-                    "why": [
-                        "; ".join(
-                            x
-                            for x in (
-                                f"{ds} shocked ({rel.replace('_', ' ')}"
-                                + (f", {stg}" if stg else "")
-                                + f"): {rs}"
-                                if ds
-                                else "",
-                                f"recent moves in: {dr}" if dr else "",
-                            )
-                            if x
-                        )
-                        for ds, rel, stg, rs, dr in zip(
-                            t["direct_shocks"],
-                            t["direct_relation"],
-                            t["direct_strength"],
-                            t["direct_reason"],
-                            t["drivers"].fillna(""),
-                            strict=True,
-                        )
-                    ],
-                }
-            ),
-            hide_index=True,
-            width="stretch",
-        )
-        st.caption(
-            "Money figures use the position's real weekly move (market included): it stays "
-            "within the typical range about 2 weeks in 3 and loses more than the bad-week "
-            "figure about 1 week in 20. Trim = the cut that brings a holding back to its "
-            "usual (1-year) volatility. Checked out of sample: see Scorecard."
-        )
-        btns = []
-        for r in t[t["direct_shocks"] != ""].itertuples():
-            src = r.direct_shocks.split(", ")[0]
-            ev = DATA[plain.market_of(src)]["alerts"]
-            ev = ev[(ev["src"] == src) & (ev["peer"] == r.ticker)].sort_values("date")
-            if len(ev):
-                btns.append((src, r.ticker, ev["date"].iloc[-1]))
-        if btns:
-            cols = st.columns(min(4, len(btns)))
-            for k, (src, tk, day) in enumerate(btns):
-                cols[k % len(cols)].button(
-                    f"See the ripple: {short(src)} → {short(tk)}",
-                    key=f"ev_{tk}",
-                    on_click=open_event,
-                    args=(src, day),
-                    icon=":material/waves:",
-                )
+    # row 3: open the ripples that touch the book
+    btns = []
+    for r in t[t["direct_shocks"] != ""].itertuples():
+        src = r.direct_shocks.split(", ")[0]
+        ev = DATA[plain.market_of(src)]["alerts"]
+        ev = ev[(ev["src"] == src) & (ev["peer"] == r.ticker)].sort_values("date")
+        if len(ev):
+            btns.append((src, r.ticker, ev["date"].iloc[-1]))
+    if btns:
+        cols = st.columns(min(4, len(btns)))
+        for k, (src, tk, day) in enumerate(btns):
+            cols[k % len(cols)].button(
+                f"See the ripple: {short(src)} → {short(tk)}",
+                key=f"ev_{tk}",
+                on_click=open_event,
+                args=(src, day),
+                icon=":material/waves:",
+            )
 
     # row 4: shock calendar (GitHub-style)
     with st.container(key="card_calendar"):
@@ -895,75 +871,262 @@ if page == "home":
         else:
             a.caption("No shocks on your holdings or their links in the last 12 months.")
         b.altair_chart(charts.shock_calendar(hits["date"], end), width="stretch", theme=None)
-        st.caption(
-            "A shock = a move of at least 3 standard deviations beyond what the market "
-            "explains, on a day that was not market-wide."
-        )
 
-    # row 5: past alerts | live record
-    c1, c2 = st.columns([1.7, 1], gap="small")
-    with c1, st.container(key="card_past", height="stretch"):
-        title("history", "Past alerts on your holdings")
-        mine = ALL_ALERTS[ALL_ALERTS["peer"].isin(own) & ALL_ALERTS["scored"].astype(bool)]
-        mine = mine.sort_values("date", ascending=False)
-        if mine.empty:
-            st.caption("No checked alerts on your holdings yet.")
-        else:
-            beat = (mine["realised_excess"] > mine["control_excess"]).mean()
-            st.caption(
-                f"{len(mine)} checked alerts touched your holdings ({mine['date'].nunique()} "
-                f"shock days); in {100 * beat:.0f}% your holding moved more than a random "
-                "unlinked firm over the next 5 days (50% = chance)."
+elif page == "book":
+    me = account()
+    header(
+        "My portfolio",
+        "Sample portfolio. Your edits make it yours."
+        if ss["signed_in"] == "sample"
+        else "Saved to your account."
+        if me
+        else "Saved on this computer."
+        if user_key()
+        else "Guest: sign in with Google to keep it.",
+        as_of_pill(),
+    )
+    if "book_msg" in ss:
+        st.toast(ss.pop("book_msg"), icon=":material/check_circle:")
+    t, summ = my_book()
+    if len(t):
+        t = t.assign(p_usual=t["p_1d"] / t["multiple"])
+        totals = portfolio.book_totals(t, RETS, CALIB)
+        try:
+            with st.spinner("Getting today's prices…"):
+                day = board(tuple(t["ticker"])).set_index("ticker")["change_pct"]
+        except Exception:  # Yahoo down: the page still works
+            day = pd.Series(dtype=float)
+        t["today_pct"] = t["ticker"].map(day)
+        t["today"] = t["value"] * t["today_pct"] / 100
+        for k, (mk, f) in enumerate(totals.items()):  # one strip per market (no FX mixing)
+            tm = t[t["market"] == mk]
+            with st.container(key=f"{'dark' if k == 0 else 'card'}_total_{mk}"):
+                cols = st.columns(5, vertical_alignment="center")
+                gain = tm["today"].sum(min_count=1)
+                for c, (lab, v) in zip(
+                    cols,
+                    [
+                        (f"{MARKET_NAME[mk]} portfolio", plain.money(f["gross"], mk)),
+                        (
+                            "Today (prices delayed)",
+                            ("+" if gain >= 0 else "-") + plain.money(abs(gain), mk)
+                            if pd.notna(gain)
+                            else "n/a",
+                        ),
+                        ("Typical week", "±" + plain.money(f["typical"], mk)),
+                        ("Bad week (1 in 20)", "-" + plain.money(abs(f["bad_week"]), mk)),
+                        (
+                            "Holdings",
+                            f"{len(tm)} · {int((tm['status'] == 'in path').sum())} in a path",
+                        ),
+                    ],
+                    strict=True,
+                ):
+                    c.markdown(
+                        f'<p class="r-label">{lab}</p>'
+                        f'<div class="r-mid" style="margin-bottom:14px">{v}</div>',
+                        unsafe_allow_html=True,
+                    )
+        with st.container(key="card_mine"):
+            title("account_balance_wallet", "Holdings")
+            rows = ""
+            for r in t.sort_values("value", key=abs, ascending=False).itertuples():
+                ch = (
+                    pill(pct(r.today_pct), "up" if r.today_pct >= 0 else "down")
+                    if pd.notna(r.today_pct)
+                    else ""
+                )
+                stat = pill(r.status, STATUS_PILL[r.status]) if r.status != "normal" else ""
+                rows += (
+                    f'<div class="r-row"><span><b>{short(r.ticker)}</b> '
+                    f'<span class="r-sub">{name(r.ticker)}</span> {stat}<br>'
+                    f'<span class="r-sub">{100 * abs(r.weight):.0f}% of the '
+                    f"{MARKET_NAME[r.market]} portfolio · bad week {r.bad_week_txt}</span></span>"
+                    f"<span><b>{plain.money(r.value, r.market)}</b> {ch}</span></div>"
+                )
+            html(rows)
+    if summ.get("not_covered"):
+        st.caption("Not covered: " + ", ".join(summ["not_covered"]))
+    if len(t):
+        with st.container(key="card_bookmap"):
+            title("hub", "How your holdings are linked")
+            near = LINKS[LINKS["src"].isin(t["ticker"])].sort_values(
+                "expected_pct", ascending=False
             )
+            inside = near[near["peer"].isin(t["ticker"])]
+            near = pd.concat([inside, near.groupby("src").head(4)]).drop_duplicates(["src", "peer"])
+            font = {"face": "Urbanist", "color": charts.INK, "size": 14}
+            net = Network(height="520px", width="100%", bgcolor=charts.CARD, font_color=charts.INK)
+            for r in t.itertuples():
+                net.add_node(
+                    r.ticker,
+                    label=short(r.ticker),
+                    title=f"{name(r.ticker)} ({r.status})",
+                    color=charts.STATUS[r.status],
+                    size=26,
+                    font=font | {"size": 17},
+                )
+            for r in near.itertuples():
+                if r.peer not in net.get_nodes():
+                    net.add_node(
+                        r.peer,
+                        label=short(r.peer),
+                        title=name(r.peer),
+                        color=charts.MUTED,
+                        size=11,
+                        font=font,
+                    )
+                net.add_edge(
+                    r.src,
+                    r.peer,
+                    color=charts.RELATION.get(r.relation, charts.MUTED),
+                    title=r.relation.replace("_", " ") + ": " + r.reason,
+                )
+            st.iframe(fit_network(net.generate_html()), height=540)
+            st.caption("Big = yours, small = closest linked firms. Hover a line for the reason.")
+        with st.container(key="card_table"):
+            title("table_rows", "Risk of each holding")
             st.dataframe(
                 pd.DataFrame(
                     {
-                        "date": mine["date"],
-                        "shocked": [label(x) for x in mine["src"]],
-                        "your holding": [label(x) for x in mine["peer"]],
-                        "link": mine["relation"].str.replace("_", " "),
-                        "moved more than a random firm?": [
-                            "yes" if a > c else "no"
-                            for a, c in zip(
-                                mine["realised_excess"], mine["control_excess"], strict=True
+                        "holding": [
+                            label(x) + (" (short)" if v < 0 else "")
+                            for x, v in zip(t["ticker"], t["value"], strict=True)
+                        ],
+                        "status": t["status"],
+                        "chance tomorrow": [
+                            f"{100 * p:.0f}% (usually {100 * q:.0f}%)"
+                            for p, q in zip(t["p_1d"], t["p_usual"], strict=True)
+                        ],
+                        "big move means": [f"more than ±{2 * s:.1f}%" for s in t["daily_move_pct"]],
+                        "within 5 days": [f"{100 * p:.0f}%" for p in t["p_5d"]],
+                        "typical week": ["±" + x for x in t["typical_txt"]],
+                        "bad week could lose": [
+                            x + (f" (+{w:.0f}% linked shock)" if w > 0 else "")
+                            for x, w in zip(t["bad_week_txt"], t["widened_pct"], strict=True)
+                        ],
+                        "trim to usual risk": [
+                            f"{x:.0f}%" if x >= 5 else "-" for x in t["trim_pct"]
+                        ],
+                        "why": [
+                            "; ".join(
+                                x
+                                for x in (
+                                    f"{ds} shocked ({rel.replace('_', ' ')}"
+                                    + (f", {stg}" if stg else "")
+                                    + f"): {rs}"
+                                    if ds
+                                    else "",
+                                    f"recent moves in: {dr}" if dr else "",
+                                )
+                                if x
+                            )
+                            for ds, rel, stg, rs, dr in zip(
+                                t["direct_shocks"],
+                                t["direct_relation"],
+                                t["direct_strength"],
+                                t["direct_reason"],
+                                t["drivers"].fillna(""),
+                                strict=True,
                             )
                         ],
-                        "record": mine["source"],
                     }
-                ).head(30),
+                ),
                 hide_index=True,
                 width="stretch",
-                height=280,
             )
-    with c2, st.container(key="dark_live", height="stretch"):
-        sc = appdata.scorecard(ALL_ALERTS)
-        live_sc = sc[sc["source"] == "live"] if len(sc) else sc
-        html(pill("LIVE TRACK RECORD", "lime"))
-        if live_sc.empty:
-            n_live = int((ALL_ALERTS["source"] == "live").sum())
-            html(f'<div class="r-big" style="margin-top:10px">{n_live}</div>')
-            st.markdown(
-                "live alerts logged; each is checked 5 trading days after its shock. Results "
-                "appear here as they mature."
+            st.caption(
+                "Typical week: 2 weeks in 3 stay inside it. Bad week: 1 week in 20 is worse. "
+                "Trim: the cut that brings a holding back to its usual risk."
             )
-        else:
-            r = live_sc.iloc[0]
-            html(big(f"{100 * r['share_beat_control']:.0f}%", 10))
-            st.markdown(
-                f"of alerted firms moved more than a random firm · {int(r['n_alerts'])} live "
-                f"alerts from {int(r['n_shock_days'])} shock days"
-            )
-            if r["n_shock_days"] < 10:
-                st.markdown(
-                    "Too early to judge: alerts from the same shock day move together, so a "
-                    "handful of shock days says little either way. 50% = chance."
+        with st.container(key="card_past"):
+            title("history", "Past alerts on your holdings")
+            mine = ALL_ALERTS[
+                ALL_ALERTS["peer"].isin(t["ticker"]) & ALL_ALERTS["scored"].astype(bool)
+            ]
+            mine = mine.sort_values("date", ascending=False)
+            if mine.empty:
+                st.caption("No checked alerts on your holdings yet.")
+            else:
+                beat = (mine["realised_excess"] > mine["control_excess"]).mean()
+                st.caption(
+                    f"After {len(mine)} past alerts, your holding moved more than a random firm "
+                    f"{100 * beat:.0f}% of the time (50% = chance)."
                 )
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "date": mine["date"],
+                            "shocked": [label(x) for x in mine["src"]],
+                            "your holding": [label(x) for x in mine["peer"]],
+                            "link": mine["relation"].str.replace("_", " "),
+                            "moved more than a random firm?": [
+                                "yes" if a > c else "no"
+                                for a, c in zip(
+                                    mine["realised_excess"], mine["control_excess"], strict=True
+                                )
+                            ],
+                            "record": mine["source"],
+                        }
+                    ).head(30),
+                    hide_index=True,
+                    width="stretch",
+                    height=280,
+                )
+    with st.container(key="card_edit"):
+        title("edit", "Edit or replace")
+        e1, e2, e3 = st.tabs(["Edit holdings", "Upload or Upstox", "Delete my data"])
+        with e1:
+            ed = st.data_editor(
+                ss["book_df"],
+                num_rows="dynamic",
+                hide_index=True,
+                width="stretch",
+                key="book_editor",
+                column_config={
+                    "ticker": st.column_config.TextColumn("Ticker", required=True),
+                    "value": st.column_config.NumberColumn("Value now", required=True),
+                },
+            )
+            if st.button("Save changes", type="primary", icon=":material/save:", key="book_save"):
+                ed = ed.dropna().assign(
+                    ticker=lambda x: x["ticker"].astype(str).str.strip().str.upper()
+                )
+                ed = ed[ed["ticker"] != ""]
+                if ed.empty:
+                    st.error("Keep at least one holding.")
+                else:
+                    src = ss["signed_in"]
+                    sign_in(ed, "a typed list" if src == "sample" else src, ss.get("user", ""))
+                    ss.pop("book_editor", None)
+                    st.rerun()
+        with e2:
+            if brokers.configured()["upstox"]:
+                st.link_button(
+                    "Connect Upstox",
+                    brokers.upstox_login_url(
+                        os.environ["UPSTOX_API_KEY"],
+                        os.environ.get("UPSTOX_REDIRECT_URI", "http://localhost:8501/"),
+                    ),
+                    icon=":material/link:",
+                )
+            up = st.file_uploader("Holdings CSV (replaces this list)", type=["csv"], key="book_up")
+            if up is not None and st.button("Replace with this file", key="book_up_go"):
+                try:
+                    h, skipped = brokers.from_export(up.getvalue())
+                    sign_in(h, "a file", skipped=skipped)
+                    st.rerun()
+                except ValueError as e:
+                    st.error(f"Could not read that file: {e}.")
+        with e3:
+            st.caption("Deletes the saved holdings, watchlist and price lines. Cannot be undone.")
+            sure = st.checkbox("Yes, delete them", key="del_sure")
+            st.button("Delete my saved data", on_click=delete_data, disabled=not sure)
 
 elif page == "stocks":
     header(
         "Stocks",
-        "Your holdings and the firms linked to them, live. Prices from Yahoo, delayed about "
-        "15 minutes; this page refreshes itself every minute.",
+        "Live prices for your holdings and their linked firms (delayed ~15 minutes).",
         as_of_pill(),
     )
     t, _ = my_book()
@@ -991,6 +1154,7 @@ elif page == "stocks":
         elif x not in own and x not in extra:
             extra.append(x)
         ss["stock_sel"] = x
+        remember()
 
     def add_stock() -> None:  # search box callback
         if ss.get("stock_add"):
@@ -1003,6 +1167,19 @@ elif page == "stocks":
         elif x in extra:
             extra.remove(x)
         ss.pop("stock_sel", None)
+        remember()
+
+    def add_level() -> None:
+        if ss.get("lvl_price"):
+            ss.setdefault("levels", {}).setdefault(ss["stock_sel"], []).append(
+                {"price": float(ss["lvl_price"]), "note": ss.get("lvl_note", "").strip()}
+            )
+            ss["lvl_price"], ss["lvl_note"] = None, ""
+            remember()
+
+    def drop_level(x: str, i: int) -> None:
+        ss["levels"][x].pop(i)
+        remember()
 
     def cur(t: str) -> str:
         return "₹" if t.endswith(".NS") else "$"
@@ -1025,10 +1202,7 @@ elif page == "stocks":
             key="stock_add",
             on_change=add_stock,
         )
-        st.caption(
-            "Your stocks in bold, each with the 3 firms most likely to pass it a shock (↳). "
-            "Click a row for its chart; remove a stock with the button on its card."
-        )
+        st.caption("↳ = firms most likely to pass it a shock. Click a row for its chart.")
     if not watch:
         with wl:
             st.info("Add a stock above to start, or sign in with your holdings.")
@@ -1155,7 +1329,11 @@ elif page == "stocks":
                 )
                 st.altair_chart(
                     charts.price_area(
-                        s, float(base), rng in ("1D", "5D"), size if rng != "5D" else None
+                        s,
+                        float(base),
+                        rng in ("1D", "5D"),
+                        size if rng != "5D" else None,
+                        ss.get("levels", {}).get(tk, []),
                     ),
                     width="stretch",
                     theme=None,
@@ -1181,13 +1359,9 @@ elif page == "stocks":
                     '<div class="r-tile" style="background:#f4f8ec;margin:4px 0 10px">'
                     f"<b>Size of the move.</b> Today {pct(today)}"
                     + (f" = <b>{mult:.1f}×</b> a normal day" if pd.notna(mult) else "")
-                    + f" (normal day ±{100 * v:.1f}%; Ripple calls 2× a big move). "
+                    + f" (normal day ±{100 * v:.1f}%; 2× = a big move). "
                     f"Next week: typical ±{100 * size['typical']:.1f}%, bad week "
                     f"-{100 * size['bad']:.1f}% (1 week in 20).{money}</div>"
-                )
-                st.caption(
-                    "1D shows the normal-day range and big-move lines; 1M and longer show the "
-                    "next week's typical range (green) and bad-week level (red, dashed)."
                 )
             try:
                 k = quotes.stats(ohlc(tk))
@@ -1258,17 +1432,38 @@ elif page == "stocks":
     with main:
         stocks_view()
 
+    tk = ss["stock_sel"]
+    with main, st.container(key="card_levels"):
+        title("flag", f"My price lines · {short(tk)}")
+        a, b, c = st.columns([1.2, 2, 1], vertical_alignment="bottom")
+        a.number_input("Price", min_value=0.0, value=None, key="lvl_price", placeholder="0.00")
+        b.text_input("Note", key="lvl_note", placeholder="e.g. support, target", max_chars=40)
+        c.button("Add line", on_click=add_level, icon=":material/add:", width="stretch")
+        for i, lv in enumerate(ss.get("levels", {}).get(tk, [])):
+            x, y = st.columns([5, 1], vertical_alignment="center")
+            x.markdown(
+                pill(f"{cur(tk)}{lv['price']:,.2f}", "deep") + md(lv["note"]),
+                unsafe_allow_html=True,
+            )
+            y.button("Remove", key=f"lv_{tk}_{i}", on_click=drop_level, args=(tk, i))
+        st.caption(
+            "Drawn on the price chart. Not saved while you use the sample portfolio."
+            if ss["signed_in"] == "sample"
+            else "Drawn on the price chart and saved to your account."
+            if account()
+            else "Drawn on the price chart and saved on this computer."
+            if user_key()
+            else "Drawn on the price chart. Sign in with Google to keep them."
+        )
+
     # Below the self-refreshing part, so the pro chart keeps your drawings between refreshes.
     tk = ss["stock_sel"]
     with st.container(key="card_prochart"):
         title("candlestick_chart", f"Pro chart · {short(tk)}")
         st.iframe(quotes.tv_widget(quotes.tv_symbol(tk)), height=580)
         st.caption(
-            "TradingView chart: draw trend lines, add indicators (RSI, MACD, moving "
-            "averages...), change the interval or compare symbols. Data from TradingView: US "
-            "stocks intraday; Indian stocks show the BSE listing at end of day, because "
-            "TradingView does not allow NSE data in embedded charts (the live NSE price is "
-            "in the card above). Drawings last for this visit."
+            "Trend lines and indicators from TradingView. Its drawings last for this visit only "
+            "(TradingView's limit); use My price lines above for ones that stay."
         )
     s1, s2 = st.columns([1, 1.15], gap="small")
     with s1, st.container(key="card_summary", height="stretch"):
@@ -1363,8 +1558,7 @@ elif page == "stocks":
 elif page == "news":
     header(
         "News",
-        "Latest headlines for your holdings, the firms linked to them and the latest shocks. "
-        "'See the ripple' shows what that stock's move is doing to its linked firms.",
+        "Headlines for your holdings, their linked firms and the latest shocks.",
         as_of_pill(),
     )
     t, _ = my_book()
@@ -1439,13 +1633,12 @@ elif page == "news":
 elif page == "event":
     header(
         "Event ripple",
-        "How a stock's move is spreading to the firms linked to it, and which of your "
-        "holdings are exposed.",
+        "Where a stock's move is spreading, and which of your holdings are exposed.",
         as_of_pill(),
     )
     firms = sorted(NAMES)
-    if "event_ticker" not in ss and len(alerts):  # latest shock
-        last = alerts.sort_values("date").iloc[-1]
+    if "event_ticker" not in ss and len(ALL_ALERTS):  # latest shock
+        last = ALL_ALERTS.sort_values("date").iloc[-1]
         ss["event_ticker"] = last["src"]
         ss["event_date"] = pd.Timestamp(last["date"]).date()
     default = ss.get("event_ticker", firms[0])
@@ -1480,9 +1673,8 @@ elif page == "event":
         sd0 = SIGMA.get(tk)
         if pd.notna(s0) and sd0 and abs(s0) < 2 * sd0:
             st.info(
-                f"{short(tk)}'s move is normal-sized ({abs(s0) / sd0:.1f}× a normal day; Ripple "
-                "counts 2× as a big move), so nothing big is spreading from it right now. The "
-                "table shows its linked firms today, as a baseline."
+                f"{short(tk)}'s move is normal-sized ({abs(s0) / sd0:.1f}× a normal day; 2× counts "
+                "as a big move), so nothing big is spreading right now."
             )
         elif pd.Timestamp(lv["as_of"].iloc[0]).date() < day:
             st.info(
@@ -1511,9 +1703,6 @@ elif page == "event":
         with st.container(key="card_live_table"):
             title("hub", f"{len(rows)} linked firms right now")
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-            st.caption(
-                "Market-relative moves here assume each stock moves one-for-one with the index."
-            )
         st.stop()
 
     lnk = ev["linked"]
@@ -1602,10 +1791,7 @@ elif page == "event":
             width="stretch",
             theme=None,
         )
-        st.caption(
-            "'Moved' = at least one day since the event at least twice the firm's normal daily "
-            "move. Direction is not predictable: moves with or against both count."
-        )
+        st.caption("Moved = a day at least 2× its normal size, up or down.")
     with st.container(key="card_linked"):
         title("hub", "Linked firms")
         st.dataframe(
@@ -1628,19 +1814,16 @@ elif page == "event":
             hide_index=True,
             width="stretch",
         )
-        st.caption(
-            "★ = in your book. Link strength (US only) = stronger / typical / weaker by this "
-            "link's past reactions; the ranking held out of sample in the US, not in India. "
-            "Fades within = days until 90% of the effect is gone for this kind of link."
-        )
+        st.caption("★ = yours. Link strength: from past reactions (reliable for US stocks only).")
 
 elif page == "shocks":
     header(
         "Today's shocks",
-        "An unusually large move for a stock beyond what the market did, on a day when the "
-        "market as a whole was calm. Last 5 shock days.",
+        "Unusually large moves the market does not explain. Last 5 shock days.",
         as_of_pill(),
     )
+    d = DATA[market_pick("mk_shocks")]
+    alerts = d["alerts"]
     live_a = alerts[alerts["source"] == "live"] if not alerts.empty else alerts
     if live_a.empty:
         st.warning("No live alerts yet. Showing the most recent simulated alerts.")
@@ -1675,271 +1858,321 @@ elif page == "shocks":
                 width="stretch",
             )
 
-elif page == "map":
-    header("Ripple map", "Every firm the LLM linked to a company, and why.", as_of_pill())
-    firms = sorted(d["links"]["src"].unique())
-    default = alerts["src"].iloc[-1] if not alerts.empty else firms[0]
-    with st.container(key="card_mappick"):
-        f = st.selectbox(
-            "Company",
-            firms,
-            index=firms.index(default) if default in firms else 0,
-            format_func=label,
-        )
-    lk = d["links"][d["links"]["src"] == f].sort_values("expected_pct", ascending=False)
-    font = {"face": "Urbanist", "color": charts.INK, "size": 14}
-    net = Network(height="520px", width="100%", bgcolor=charts.CARD, font_color=charts.INK)
-    net.add_node(
-        f, label=short(f), title=name(f), color=charts.DEEP, size=30, font=font | {"size": 18}
-    )
-    width = {"low": 1, "medium": 3, "high": 6}
-    for r in lk.itertuples():
-        col = charts.RELATION.get(r.relation, charts.MUTED)
-        stg = strength_of(r.peer, r.expected_pct)
-        tip = (
-            f"{name(r.peer)}\n{r.relation} ({r.confidence} confidence)\n"
-            + (f"{stg}\n" if stg else "")
-            + r.reason
-        )
-        net.add_node(r.peer, label=short(r.peer), title=tip, color=col, size=15, font=font)
-        net.add_edge(f, r.peer, color=col, width=width.get(r.confidence, 2), title=r.relation)
-    c1, c2 = st.columns([2.2, 1], gap="small")
-    with c1, st.container(key="card_net", height="stretch"):
-        st.iframe(fit_network(net.generate_html()), height=540)
-    with c2, st.container(key="card_legend", height="stretch"):
-        title("palette", f"{len(lk)} links")
-        counts = lk["relation"].value_counts()
-        html(
-            "".join(
-                f'<div class="r-row"><span><span class="r-dot" style="background:{c}"></span>'
-                f"{rel.replace('_', ' ')}</span><b>{int(counts.get(rel, 0))}</b></div>"
-                for rel, c in charts.RELATION.items()
-            )
-        )
-        st.caption(
-            "Colour = relation; line width = the LLM's confidence. Hover a node for the reason."
-        )
-    with st.container(key="card_maptable"):
-        st.dataframe(
-            pd.DataFrame(
-                {
-                    "linked firm": [label(p) for p in lk["peer"]],
-                    "relation": lk["relation"].str.replace("_", " "),
-                    "confidence": lk["confidence"],
-                    "link strength": [
-                        strength_of(p, x) or "-"
-                        for p, x in zip(lk["peer"], lk["expected_pct"], strict=True)
-                    ],
-                    "past shocks seen": lk["n"].fillna(0).astype(int),
-                    "why linked (LLM)": lk["reason"],
-                }
-            ),
-            hide_index=True,
-            width="stretch",
-        )
-
-elif page == "score":
-    header(
-        "Scorecard",
-        f"Are the alerts and the numbers right? {MARKET_NAME[u]} market, every check run on "
-        "years the models had not seen.",
-        as_of_pill(),
-    )
-    sc = appdata.scorecard(alerts)
-    if len(sc):
-        cols = st.columns(len(sc), gap="small")
-        for c, r in zip(cols, sc.itertuples(), strict=True):
-            with c, st.container(key=f"{'lime' if r.source == 'live' else 'card'}_sc_{r.source}"):
-                html(pill(f"{r.source.upper()} ALERTS", "deep" if r.source == "live" else ""))
-                html(big(f"{100 * r.share_beat_control:.0f}%"))
-                st.markdown(
-                    f"moved more than a random unlinked firm · {r.n_alerts} alerts, "
-                    f"{r.n_shock_days} shock days · difference {r.diff:+.3f} "
-                    f"(95% CI {r.diff - 1.96 * r.diff_se:+.3f} to {r.diff + 1.96 * r.diff_se:+.3f})"
-                )
-        st.caption(
-            "'simulated' = alerts replayed from 2026-07-01 using only evidence available before "
-            "that date; 'live' = the daily scan. 50% = chance; difference is in units of each "
-            "firm's normal daily move."
-        )
-    rel = RES / "product_reliability.csv"
-    q = tests_table()
-    c1, c2 = st.columns(2, gap="small")
-    if rel.exists():
-        rr = pd.read_csv(rel)
-        rr = rr[
-            (rr["universe"] == u)
-            & rr["test"].isin(["T1 big move tomorrow", "T2 big move within 5 days (v2)"])
-        ]
-        rr = rr.assign(
-            forecast=rr["test"].map(
-                {
-                    "T1 big move tomorrow": "tomorrow",
-                    "T2 big move within 5 days (v2)": "within 5 days",
-                }
-            )
-        )
-        with c1, st.container(key="card_reliability", height="stretch"):
-            title("target", "Chance of a big move: said vs happened")
-            st.altair_chart(charts.reliability(rr), width="stretch", theme=None)
-            st.caption("Each dot = a tenth of all forecasts. On the dashed line = exactly right.")
-    if len(q):
-        qq = q[q["universe"] == u].set_index("test")
-        figs = {
-            "a stock: typical week": "T3' stock, real 5-day return: typical week",
-            "a stock: bad week": "T3' stock, real 5-day return: bad week",
-            "a 10-stock book: typical week": "T6 book of 10 stocks: typical week",
-            "a 10-stock book: bad week": "T6 book of 10 stocks: bad week",
-        }
-        b = pd.DataFrame(
-            [
-                {
-                    "figure": k,
-                    "exceed_pct": qq.at[v, "exceed_pct"],
-                    "target_pct": qq.at[v, "nominal_pct"],
-                }
-                for k, v in figs.items()
-                if v in qq.index
-            ]
-        )
-        with c2, st.container(key="card_breach", height="stretch"):
-            title("shield", "Money figures: exceeded vs promised")
-            if len(b):
-                st.altair_chart(charts.breach_bars(b), width="stretch", theme=None)
-            st.caption(
-                "Bar = share of weeks the real move went past the figure; black tick = what we "
-                "promise (typical range left about 1 week in 3, bad week lost 1 in 20)."
-            )
-    ev_path = RES / "p4_evidence_eval.csv"
-    if ev_path.exists():
-        e = pd.read_csv(ev_path)
-        e = e[e["universe"] == u]
-        long = e.melt(
-            id_vars="test_year",
-            value_vars=["skill_relation_pct", "skill_shrunk_pct"],
-            var_name="estimate",
-            value_name="skill",
-        )
-        long["estimate"] = long["estimate"].map(
-            {"skill_relation_pct": "relation-type average", "skill_shrunk_pct": "per-link, shrunk"}
-        )
-        with st.container(key="card_skill"):
-            title("trending_up", "Does a link's own record get sharper with more history?")
-            st.altair_chart(charts.skill_lines(long), width="stretch", theme=None)
-            st.caption(
-                "Above zero = the link's own record helps predict its next reaction. Per-link "
-                "estimates are pulled toward their relation-type average until enough past "
-                "shocks accumulate."
-            )
-
 else:
-    header(
-        "Evidence & method", "What Ripple does, what it does not, and how every number is checked."
+    header("About & evidence", "How it works and how it was tested. The same for everyone.")
+    u = market_pick("mk_about")
+    d = DATA[u]
+    alerts = d["alerts"]
+    tab_how, tab_score, tab_map, tab_paper = st.tabs(
+        ["How it works", "Scorecard", "Full link map", "Research paper"]
     )
-    r = pd.read_csv(RES / "results.csv")
-    r = r[(r["universe"] == u) & (r["sample"] == "all") & (r["horizon"] == "h5")]
-    v = pd.read_csv(RES / "vol_random_summary.csv").set_index("universe").loc[u]
-    m = pd.read_csv(RES / "p3_metrics.csv")
-    m = m[m["universe"] == u].set_index("model")
-    llm = r.set_index("graph").loc["LLM"]
-    c1, c2 = st.columns(2, gap="small")
-    with c1, st.container(key="card_what", height="stretch"):
-        title("lightbulb", "What it does")
-        st.markdown(
-            "An LLM read anonymised business descriptions of every pair of similar companies "
-            "and labelled how they are linked (competitor, supply chain, peer, ...), with a "
-            "one-line reason. The link map was frozen before any price data was examined.\n\n"
-            "**A shock** is a move of at least 3 standard deviations beyond what the market "
-            "explains, on a day that was not market-wide.\n\n"
-            "**How to use it:** as a risk map, showing which of your holdings are exposed to "
-            "a shock, why, and what a normal and a bad week could cost. Not as a buy/sell signal."
-        )
-    with c2, st.container(key="lime_found", height="stretch"):
-        title("science", "What we found")
-        st.markdown(
-            f"**Direction: not predictable.** After a shock, linked firms moved the same way "
-            f"{100 * llm['hit_rate']:.1f}% of the time (50% = chance), average "
-            f"{llm['car_bps']:+.1f} bps over 5 days. A learned model did no better "
-            f"(out-of-sample AUC {m.at['logistic', 'auc']:.3f} logistic, "
-            f"{m.at['lightgbm', 'auc']:.3f} LightGBM; 0.5 = chance).\n\n"
-            f"**Movement size: yes (pre-registered, passed).** Linked firms' excess |abnormal "
-            f"return| over days 1-5 was {v['llm_mean']:.3f}, against {v['random_lo']:.3f} to "
-            f"{v['random_hi']:.3f} for randomly shuffled links (permutation p = "
-            f"{v['p_value']:.3f})."
-        )
-    q = tests_table()
-    if len(q):
-        q = q[q["universe"] == u].set_index("test")
+    with tab_how:
+        r = pd.read_csv(RES / "results.csv")
+        r = r[(r["universe"] == u) & (r["sample"] == "all") & (r["horizon"] == "h5")]
+        v = pd.read_csv(RES / "vol_random_summary.csv").set_index("universe").loc[u]
+        m = pd.read_csv(RES / "p3_metrics.csv")
+        m = m[m["universe"] == u].set_index("model")
+        llm = r.set_index("graph").loc["LLM"]
+        c1, c2 = st.columns(2, gap="small")
+        with c1, st.container(key="card_what", height="stretch"):
+            title("lightbulb", "What it does")
+            st.markdown(
+                "An LLM read anonymised business descriptions of every pair of similar companies "
+                "and labelled how they are linked (competitor, supply chain, peer, ...), with a "
+                "one-line reason. The link map was frozen before any price data was examined.\n\n"
+                "**A shock** is a move of at least 3 standard deviations beyond what the market "
+                "explains, on a day that was not market-wide.\n\n"
+                "**How to use it:** to see which holdings a shock reaches and what a bad week "
+                "could cost. Not as a buy/sell signal."
+            )
+        with c2, st.container(key="lime_found", height="stretch"):
+            title("science", "What we found")
+            st.markdown(
+                f"**Direction: not predictable.** After a shock, linked firms moved the same way "
+                f"{100 * llm['hit_rate']:.1f}% of the time (50% = chance), average "
+                f"{llm['car_bps']:+.1f} bps over 5 days. A learned model did no better "
+                f"(out-of-sample AUC {m.at['logistic', 'auc']:.3f} logistic, "
+                f"{m.at['lightgbm', 'auc']:.3f} LightGBM; 0.5 = chance).\n\n"
+                f"**Movement size: yes (pre-registered, passed).** Linked firms' excess |abnormal "
+                f"return| over days 1-5 was {v['llm_mean']:.3f}, against {v['random_lo']:.3f} to "
+                f"{v['random_hi']:.3f} for randomly shuffled links (permutation p = "
+                f"{v['p_value']:.3f})."
+            )
+        q = tests_table()
+        if len(q):
+            q = q[q["universe"] == u].set_index("test")
 
-        def row(k):
-            return q.loc[k] if k in q.index else None
+            def row(k):
+                return q.loc[k] if k in q.index else None
 
-        t1, t2 = row("T1 big move tomorrow"), row("T2 big move within 5 days (v2)")
-        ts, tb = (
-            row("T3' stock, real 5-day return: typical week"),
-            row("T3' stock, real 5-day return: bad week"),
-        )
-        bs, bb = row("T6 book of 10 stocks: typical week"), row("T6 book of 10 stocks: bad week")
-        e7, w7 = (
-            row("T7 weeks after a linked shock: bad week"),
-            row("T7 weeks after a linked shock: typical week"),
-        )
-        lines = []
-        if t1 is not None:
-            lines.append(
-                f"- **Chance of a big move tomorrow:** said {100 * t1['mean_forecast']:.1f}% on "
-                f"average, happened {100 * t1['event_rate']:.1f}%; off by {t1['ece_pp']:.2f} "
-                f"points across the range (pass: under 0.5). Ranks risky days with AUC "
-                f"{t1['auc']:.3f} (0.5 = chance; {t1['auc_no_graph']:.3f} without the link map)."
+            t1, t2 = row("T1 big move tomorrow"), row("T2 big move within 5 days (v2)")
+            ts, tb = (
+                row("T3' stock, real 5-day return: typical week"),
+                row("T3' stock, real 5-day return: bad week"),
             )
-        if t2 is not None:
-            lines.append(
-                f"- **Within 5 days:** said {100 * t2['mean_forecast']:.1f}%, happened "
-                f"{100 * t2['event_rate']:.1f}%; off by {t2['ece_pp']:.2f} points (pass: under "
-                "1.0), after a recalibration fitted on earlier years only."
+            bs, bb = (
+                row("T6 book of 10 stocks: typical week"),
+                row("T6 book of 10 stocks: bad week"),
             )
-        if ts is not None:
-            lines.append(
-                f"- **Typical week / bad week (a stock):** left the typical range in "
-                f"{ts['exceed_pct']:.1f}% of weeks (target 31.7%); lost more than the bad-week "
-                f"figure in {tb['exceed_pct']:.1f}% (target 5%); "
-                f"{tb['units_reject_kupiec_pct']:.0f}% of stocks fail the standard Kupiec test "
-                "(pass: at most 10%)."
+            e7, w7 = (
+                row("T7 weeks after a linked shock: bad week"),
+                row("T7 weeks after a linked shock: typical week"),
             )
-        if bs is not None:
-            lines.append(
-                f"- **Your whole book (random 10-stock books):** {bs['exceed_pct']:.1f}% and "
-                f"{bb['exceed_pct']:.1f}% (targets 31.7% and 5%)."
+            lines = []
+            if t1 is not None:
+                lines.append(
+                    f"- **Chance of a big move tomorrow:** said {100 * t1['mean_forecast']:.1f}%, "
+                    f"happened {100 * t1['event_rate']:.1f}%; off by {t1['ece_pp']:.2f} "
+                    f"points across the range (pass: under 0.5). Ranks risky days with AUC "
+                    f"{t1['auc']:.3f} (0.5 = chance; {t1['auc_no_graph']:.3f} without the map)."
+                )
+            if t2 is not None:
+                lines.append(
+                    f"- **Within 5 days:** said {100 * t2['mean_forecast']:.1f}%, happened "
+                    f"{100 * t2['event_rate']:.1f}%; off by {t2['ece_pp']:.2f} points (pass: under "
+                    "1.0), after a recalibration fitted on earlier years only."
+                )
+            if ts is not None:
+                lines.append(
+                    f"- **Typical week / bad week (a stock):** left the typical range in "
+                    f"{ts['exceed_pct']:.1f}% of weeks (target 31.7%); lost more than the bad-week "
+                    f"figure in {tb['exceed_pct']:.1f}% (target 5%); "
+                    f"{tb['units_reject_kupiec_pct']:.0f}% of stocks fail the standard Kupiec test "
+                    "(pass: at most 10%)."
+                )
+            if bs is not None:
+                lines.append(
+                    f"- **Your whole book (random 10-stock books):** {bs['exceed_pct']:.1f}% and "
+                    f"{bb['exceed_pct']:.1f}% (targets 31.7% and 5%)."
+                )
+            if e7 is not None:
+                lines.append(
+                    f"- **Weeks right after a linked firm's shock:** bad-week figure exceeded in "
+                    f"{e7['exceed_pct']:.1f}% of those weeks vs {e7['exceed_other_pct']:.1f}% "
+                    f"otherwise; each week once (z = {w7['z_clustered_by_week']:.1f}, needs "
+                    "> 2) "
+                    + (
+                        "the difference is real, so those holdings get a wider range."
+                        if w7["z_clustered_by_week"] > 2
+                        else "that could be chance, so a shocked link is shown as context and "
+                        "does not change the money figures."
+                    )
+                )
+            with st.container(key="card_tests"):
+                title(
+                    "fact_check",
+                    "Is every number on this site right? (out-of-sample acceptance tests)",
+                )
+                st.markdown("\n".join(lines))
+                st.caption(
+                    "Walk-forward 2019-2026: every model and quantile is fitted on earlier years "
+                    "only. Tests and pass rules were written down before running "
+                    "(docs/DECISIONS.md); `make evaluate` reproduces them."
+                )
+        with st.container(key="card_limits"):
+            title("warning", "Limitations")
+            st.markdown(
+                "Today's index members only; Yahoo data, delayed; company descriptions are from "
+                "2026, so older events carry some look-ahead; effects are small averages."
             )
-        if e7 is not None:
-            lines.append(
-                f"- **Weeks right after a linked firm's shock:** bad-week figure exceeded in "
-                f"{e7['exceed_pct']:.1f}% of those weeks vs {e7['exceed_other_pct']:.1f}% "
-                f"otherwise; counting each week once (z = {w7['z_clustered_by_week']:.1f}, needs "
-                "> 2) "
-                + (
-                    "the difference is real, so those holdings get a wider range."
-                    if w7["z_clustered_by_week"] > 2
-                    else "that is not distinguishable from chance, so a shocked link is shown as "
-                    "context and does not change the money figures."
+    with tab_score:
+        sc = appdata.scorecard(alerts)
+        if len(sc):
+            cols = st.columns(len(sc), gap="small")
+            for c, r in zip(cols, sc.itertuples(), strict=True):
+                with (
+                    c,
+                    st.container(key=f"{'lime' if r.source == 'live' else 'card'}_sc_{r.source}"),
+                ):
+                    html(pill(f"{r.source.upper()} ALERTS", "deep" if r.source == "live" else ""))
+                    html(big(f"{100 * r.share_beat_control:.0f}%"))
+                    st.markdown(
+                        f"moved more than a random unlinked firm · {r.n_alerts} alerts, "
+                        f"{r.n_shock_days} shock days · "
+                        f"difference {r.diff:+.3f} "
+                        f"(95% CI {r.diff - 1.96 * r.diff_se:+.3f} to "
+                        f"{r.diff + 1.96 * r.diff_se:+.3f})"
+                    )
+            st.caption(
+                "Simulated = replayed from 2026-07-01 on earlier evidence only; live = the daily "
+                "scan. 50% = chance."
+            )
+        rel = RES / "product_reliability.csv"
+        q = tests_table()
+        c1, c2 = st.columns(2, gap="small")
+        if rel.exists():
+            rr = pd.read_csv(rel)
+            rr = rr[
+                (rr["universe"] == u)
+                & rr["test"].isin(["T1 big move tomorrow", "T2 big move within 5 days (v2)"])
+            ]
+            rr = rr.assign(
+                forecast=rr["test"].map(
+                    {
+                        "T1 big move tomorrow": "tomorrow",
+                        "T2 big move within 5 days (v2)": "within 5 days",
+                    }
                 )
             )
-        with st.container(key="card_tests"):
-            title(
-                "fact_check", "Is every number on this site right? (out-of-sample acceptance tests)"
+            with c1, st.container(key="card_reliability", height="stretch"):
+                title("target", "Chance of a big move: said vs happened")
+                st.altair_chart(charts.reliability(rr), width="stretch", theme=None)
+                st.caption(
+                    "Each dot = a tenth of all forecasts. On the dashed line = exactly right."
+                )
+        if len(q):
+            qq = q[q["universe"] == u].set_index("test")
+            figs = {
+                "a stock: typical week": "T3' stock, real 5-day return: typical week",
+                "a stock: bad week": "T3' stock, real 5-day return: bad week",
+                "a 10-stock book: typical week": "T6 book of 10 stocks: typical week",
+                "a 10-stock book: bad week": "T6 book of 10 stocks: bad week",
+            }
+            b = pd.DataFrame(
+                [
+                    {
+                        "figure": k,
+                        "exceed_pct": qq.at[v, "exceed_pct"],
+                        "target_pct": qq.at[v, "nominal_pct"],
+                    }
+                    for k, v in figs.items()
+                    if v in qq.index
+                ]
             )
-            st.markdown("\n".join(lines))
-            st.caption(
-                "Walk-forward 2019-2026: every model and quantile is fitted on earlier years "
-                "only. Tests and pass rules were written down before running "
-                "(docs/DECISIONS.md); `make evaluate` reproduces them."
+            with c2, st.container(key="card_breach", height="stretch"):
+                title("shield", "Money figures: exceeded vs promised")
+                if len(b):
+                    st.altair_chart(charts.breach_bars(b), width="stretch", theme=None)
+                st.caption(
+                    "Bar = share of weeks the real move went past the figure; black tick = what we "
+                    "promise (typical range left about 1 week in 3, bad week lost 1 in 20)."
+                )
+        ev_path = RES / "p4_evidence_eval.csv"
+        if ev_path.exists():
+            e = pd.read_csv(ev_path)
+            e = e[e["universe"] == u]
+            long = e.melt(
+                id_vars="test_year",
+                value_vars=["skill_relation_pct", "skill_shrunk_pct"],
+                var_name="estimate",
+                value_name="skill",
             )
-    with st.container(key="card_limits"):
-        title("warning", "Limitations")
-        st.markdown(
-            "Survivorship (today's index members only); Yahoo Finance data; business "
-            "descriptions are from 2026 (look-ahead for older events); the LLM may recognise "
-            "firms from product names; effects are small and averages hide large variation. "
-            "Live prices on *Event ripple* are delayed and assume each stock moves one-for-one "
-            "with the index. All numbers are read from results/prototype/."
+            long["estimate"] = long["estimate"].map(
+                {
+                    "skill_relation_pct": "relation-type average",
+                    "skill_shrunk_pct": "per-link, shrunk",
+                }
+            )
+            with st.container(key="card_skill"):
+                title("trending_up", "Does a link's own record get sharper with more history?")
+                st.altair_chart(charts.skill_lines(long), width="stretch", theme=None)
+                st.caption(
+                    "Above zero = the link's own record helps predict its next reaction. Per-link "
+                    "estimates are pulled toward their relation-type average until enough past "
+                    "shocks accumulate."
+                )
+        with st.container(key="dark_live"):
+            sc = appdata.scorecard(ALL_ALERTS)
+            live_sc = sc[sc["source"] == "live"] if len(sc) else sc
+            html(pill("LIVE TRACK RECORD", "lime"))
+            if live_sc.empty:
+                n_live = int((ALL_ALERTS["source"] == "live").sum())
+                html(f'<div class="r-big" style="margin-top:10px">{n_live}</div>')
+                st.markdown(
+                    "live alerts logged; each is checked 5 trading days after its shock. Results "
+                    "appear here as they mature."
+                )
+            else:
+                r = live_sc.iloc[0]
+                html(big(f"{100 * r['share_beat_control']:.0f}%", 10))
+                st.markdown(
+                    f"of alerted firms moved more than a random firm · {int(r['n_alerts'])} live "
+                    f"alerts from {int(r['n_shock_days'])} shock days"
+                )
+                if r["n_shock_days"] < 10:
+                    st.markdown("Too early to judge (50% = chance): few shock days so far.")
+    with tab_map:
+        firms = sorted(d["links"]["src"].unique())
+        default = alerts["src"].iloc[-1] if not alerts.empty else firms[0]
+        with st.container(key="card_mappick"):
+            f = st.selectbox(
+                "Company",
+                firms,
+                index=firms.index(default) if default in firms else 0,
+                format_func=label,
+            )
+        lk = d["links"][d["links"]["src"] == f].sort_values("expected_pct", ascending=False)
+        font = {"face": "Urbanist", "color": charts.INK, "size": 14}
+        net = Network(height="520px", width="100%", bgcolor=charts.CARD, font_color=charts.INK)
+        net.add_node(
+            f, label=short(f), title=name(f), color=charts.DEEP, size=30, font=font | {"size": 18}
         )
+        width = {"low": 1, "medium": 3, "high": 6}
+        for r in lk.itertuples():
+            col = charts.RELATION.get(r.relation, charts.MUTED)
+            stg = strength_of(r.peer, r.expected_pct)
+            tip = (
+                f"{name(r.peer)}\n{r.relation} ({r.confidence} confidence)\n"
+                + (f"{stg}\n" if stg else "")
+                + r.reason
+            )
+            net.add_node(r.peer, label=short(r.peer), title=tip, color=col, size=15, font=font)
+            net.add_edge(f, r.peer, color=col, width=width.get(r.confidence, 2), title=r.relation)
+        c1, c2 = st.columns([2.2, 1], gap="small")
+        with c1, st.container(key="card_net", height="stretch"):
+            st.iframe(fit_network(net.generate_html()), height=540)
+        with c2, st.container(key="card_legend", height="stretch"):
+            title("palette", f"{len(lk)} links")
+            counts = lk["relation"].value_counts()
+            html(
+                "".join(
+                    f'<div class="r-row"><span><span class="r-dot" style="background:{c}"></span>'
+                    f"{rel.replace('_', ' ')}</span><b>{int(counts.get(rel, 0))}</b></div>"
+                    for rel, c in charts.RELATION.items()
+                )
+            )
+            st.caption(
+                "Colour = relation; line width = the LLM's confidence. Hover a node for the reason."
+            )
+        with st.container(key="card_maptable"):
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "linked firm": [label(p) for p in lk["peer"]],
+                        "relation": lk["relation"].str.replace("_", " "),
+                        "confidence": lk["confidence"],
+                        "link strength": [
+                            strength_of(p, x) or "-"
+                            for p, x in zip(lk["peer"], lk["expected_pct"], strict=True)
+                        ],
+                        "past shocks seen": lk["n"].fillna(0).astype(int),
+                        "why linked (LLM)": lk["reason"],
+                    }
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+    with tab_paper, st.container(key="card_paper"):
+        title("article", "Research paper (student draft, not peer reviewed)")
+        st.markdown(
+            "**Is an LLM-built company graph any good?** We test it without labels: a good "
+            "graph should help predict which firms make big moves next."
+        )
+        pdf = ROOT / "docs" / "paper" / "TheButterflyEffect_paper.pdf"
+        if pdf.exists():
+            st.download_button(
+                "Download the paper (PDF)",
+                pdf.read_bytes(),
+                file_name=pdf.name,
+                mime="application/pdf",
+                icon=":material/download:",
+                type="primary",
+            )
+        st.markdown(
+            "[Code on GitHub](https://github.com/ParshvaBora/ripple) · "
+            "[Decision log](https://github.com/ParshvaBora/ripple/blob/main/docs/DECISIONS.md) · "
+            "[Privacy](?page=privacy)"
+        )
+
+if page != "about":  # the proof pages, out of the way
+    st.button("About & evidence", type="tertiary", key="to_about", on_click=open_about)

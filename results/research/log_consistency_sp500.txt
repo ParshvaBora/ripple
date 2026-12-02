@@ -1,0 +1,16 @@
+[sp500] 485 firms, 8716 source events from 2017-01-01
+{'test': 'E4 order-swap consistency', 'subset': 'consistent', 'seed': 0, 'pvs': np.float64(0.00015080262637842483), 't': np.float64(4.4863635235212245), 'edges': 787, 'secs': 59.95200514793396}
+{'test': 'E4 order-swap consistency', 'subset': 'inconsistent', 'seed': 0, 'pvs': np.float64(0.00010397231984628687), 't': np.float64(4.272185675332185), 'edges': 787, 'secs': 61.03157901763916}
+{'test': 'E4 order-swap consistency', 'subset': 'consistent', 'seed': 1, 'pvs': np.float64(0.00011443440122373498), 't': np.float64(3.866740398388572), 'edges': 787, 'secs': 56.96039080619812}
+{'test': 'E4 order-swap consistency', 'subset': 'inconsistent', 'seed': 1, 'pvs': np.float64(0.00010397231984628687), 't': np.float64(4.272185675332185), 'edges': 787, 'secs': 72.40105509757996}
+{'test': 'E4 order-swap consistency', 'subset': 'consistent', 'seed': 2, 'pvs': np.float64(0.00013727695462108333), 't': np.float64(4.9318698733210615), 'edges': 787, 'secs': 82.36051607131958}
+{'test': 'E4 order-swap consistency', 'subset': 'inconsistent', 'seed': 2, 'pvs': np.float64(0.00010397231984628687), 't': np.float64(4.272185675332185), 'edges': 787, 'secs': 64.88780283927917}
+                        test           subset  seed       pvs         t  edges       secs universe  share_consistent
+0  E4 order-swap consistency       consistent     0  0.000151  4.486364    787  59.952005    sp500               NaN
+1  E4 order-swap consistency     inconsistent     0  0.000104  4.272186    787  61.031579    sp500               NaN
+2  E4 order-swap consistency       consistent     1  0.000114  3.866740    787  56.960391    sp500               NaN
+3  E4 order-swap consistency     inconsistent     1  0.000104  4.272186    787  72.401055    sp500               NaN
+4  E4 order-swap consistency       consistent     2  0.000137  4.931870    787  82.360516    sp500               NaN
+5  E4 order-swap consistency     inconsistent     2  0.000104  4.272186    787  64.887803    sp500               NaN
+6           E4 refined graph       full graph     0  0.000285  5.922590   2182  64.977405    sp500          0.639322
+7           E4 refined graph  consistent only     0  0.000214  5.160939   1395  43.936367    sp500          0.639322

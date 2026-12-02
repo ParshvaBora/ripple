@@ -1,0 +1,7 @@
+  0 cached, 2182 to label with anthropic:claude-haiku-5-5
+  worst-case cost $0.72 (cap $3.00)
+  resuming batch msgbatch_01AKTwbJbg7Jmu5LrNETTwkS
+  batch in_progress: 2182 processing
+  batch in_progress: 2182 processing
+  labelled 2182/2182 ok; cost ≈ $0.26
+sp500: 2182 swapped labels, 100.0% ok

@@ -2,13 +2,15 @@
 
 Configured only through environment variables (GitHub Actions secrets in production):
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID            - Telegram Bot API
-  SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, EMAIL_TO  - email over SMTP (TLS)
+  SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, EMAIL_TO  - email over SMTP (TLS;
+                                                    EMAIL_TO defaults to SMTP_USER)
   RIPPLE_WATCHLIST  (optional) comma-separated tickers: only shocks touching them
 Missing settings -> that channel is skipped. Nothing is sent when there is nothing new.
 """
 
 import html
 import os
+import re
 import smtplib
 from email.message import EmailMessage
 
@@ -17,10 +19,12 @@ import requests
 
 from ripple.ui import plain
 
+# buttons under an alert; bot.py answers them
+MENU = [[("📊 My risk", "risk"), ("📈 Today", "today"), ("⚡ Shocks", "shocks")]]
 UNAME = {"sp500": "S&P 500", "nifty200": "Nifty 200"}
-DISCLAIMER = (
-    "Analytics only, not investment advice. Ripple sizes risk; it does not predict direction."
-)
+BRAND = "TheButterflyEffect"
+APP_URL = "https://thebutterflyeffect.streamlit.app"
+DISCLAIMER = "Analytics only, not investment advice. It sizes risk, not direction."
 
 
 def watchlist() -> set[str]:
@@ -48,7 +52,7 @@ def digest(new: pd.DataFrame, news: pd.DataFrame, names: dict, top: int = 5) -> 
     """Plain-text digest (HTML-escaped, Telegram 'HTML' parse mode safe)."""
     if new.empty:
         return None
-    lines = ["<b>Ripple: new shocks</b>"]
+    lines = ["<b>New shocks</b>"]
     for (u, day, src), g in new.groupby(["universe", "date", "src"], sort=False):
         nm = html.escape(names.get(src, src))
         lines.append(
@@ -90,7 +94,7 @@ def portfolio_digest(
     if hot.empty and new.empty:
         return None
     e = html.escape
-    lines = ["<b>Ripple: your book</b>"]
+    lines = ["<b>Your portfolio</b>"]
     if len(t):
         lines.append(
             f"{summary['in_path']} in the ripple's path, {summary['watch']} to watch, of "
@@ -139,7 +143,16 @@ def portfolio_digest(
     return "\n".join(lines)
 
 
-def send_telegram(text: str) -> str:
+def keyboard(buttons: list) -> dict:
+    """Rows of (label, command) -> Telegram inline buttons (bot.py answers the command)."""
+    return {
+        "inline_keyboard": [
+            [{"text": lab, "callback_data": cmd[:64]} for lab, cmd in row] for row in buttons
+        ]
+    }
+
+
+def send_telegram(text: str, buttons: list | None = None) -> str:
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not (tok and chat):
         return "telegram: not configured"
@@ -151,23 +164,41 @@ def send_telegram(text: str) -> str:
                 "text": text[i : i + 3900],
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,
-            },
+            }
+            | ({"reply_markup": keyboard(buttons)} if buttons and i + 3900 >= len(text) else {}),
             timeout=30,
         )
-        r.raise_for_status()
+        if not r.ok:  # not raise_for_status: its message contains the bot token
+            raise RuntimeError(f"telegram: {r.status_code}")
     return "telegram: sent"
+
+
+def email_html(text: str, subject: str) -> str:
+    """Simple card layout that every mail app shows correctly."""
+    body = text.replace("\n", "<br>")
+    return (
+        '<div style="background:#f1f1ec;padding:24px;font-family:Arial,sans-serif">'
+        '<div style="max-width:600px;margin:auto;background:#fff;border-radius:14px;'
+        'overflow:hidden"><div style="background:#1d2418;color:#c8f169;padding:18px 24px;'
+        f'font-size:20px;font-weight:bold">{BRAND}</div>'
+        f'<div style="padding:20px 24px;font-size:15px;line-height:1.6;color:#1d2418">'
+        f"<b>{html.escape(subject)}</b><br><br>{body}<br><br>"
+        f'<a href="{APP_URL}" style="background:#1d2418;color:#fff;padding:10px 18px;'
+        'border-radius:20px;text-decoration:none">Open the app</a></div></div></div>'
+    )
 
 
 def send_email(text: str, subject: str) -> str:
     env = {k: os.environ.get(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_TO")}
+    env["EMAIL_TO"] = env["EMAIL_TO"] or env["SMTP_USER"]  # default: mail yourself
     if not all(env.values()):
         return "email: not configured"
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = subject, env["SMTP_USER"], env["EMAIL_TO"]
-    plain = text.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "")
-    msg.set_content(html.unescape(plain))
-    msg.add_alternative("<pre style='font-family:inherit'>" + text + "</pre>", subtype="html")
-    with smtplib.SMTP(env["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "587")), timeout=30) as s:
+    msg.set_content(html.unescape(re.sub(r"<[^>]+>", "", text)))
+    msg.add_alternative(email_html(text, subject), subtype="html")
+    port = int(os.environ.get("SMTP_PORT") or "587")
+    with smtplib.SMTP(env["SMTP_HOST"], port, timeout=30) as s:
         s.starttls()
         s.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
         s.send_message(msg)
@@ -190,8 +221,8 @@ def deliver(
         print(text)
         return ["dry run: printed only"]
     subject = (
-        f"Ripple: {new['src'].nunique()} new shocks, {new['date'].max()}"
+        f"{BRAND}: {new['src'].nunique()} new shocks, {new['date'].max()}"
         if len(new)
-        else "Ripple: your book's ripple risk"
+        else f"{BRAND}: your portfolio risk"
     )
-    return [send_telegram(text), send_email(text, subject)]
+    return [send_telegram(text, MENU), send_email(text, subject)]

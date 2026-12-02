@@ -1,0 +1,14 @@
+[nifty200] 175 firms, 3118 source events from 2017-01-01
+{'test': 'E3 verbal confidence', 'subset': 'high', 'seed': 0, 'pvs': np.float64(5.9539933881365665e-05), 't': np.float64(2.114660964604137), 'edges': 231, 'secs': 19.740381240844727}
+{'test': 'E3 verbal confidence', 'subset': 'medium', 'seed': 0, 'pvs': np.float64(1.8725901443111835e-05), 't': np.float64(1.1709898518691126), 'edges': 231, 'secs': 17.005120992660522}
+{'test': 'E3 verbal confidence', 'subset': 'high', 'seed': 1, 'pvs': np.float64(5.9539933881365665e-05), 't': np.float64(2.114660964604137), 'edges': 231, 'secs': 24.788322925567627}
+{'test': 'E3 verbal confidence', 'subset': 'medium', 'seed': 1, 'pvs': np.float64(3.1412597502841695e-05), 't': np.float64(2.7239046973434062), 'edges': 231, 'secs': 14.083747148513794}
+{'test': 'E3 verbal confidence', 'subset': 'high', 'seed': 2, 'pvs': np.float64(5.9539933881365665e-05), 't': np.float64(2.114660964604137), 'edges': 231, 'secs': 22.543888807296753}
+{'test': 'E3 verbal confidence', 'subset': 'medium', 'seed': 2, 'pvs': np.float64(2.3349976144127626e-05), 't': np.float64(2.4163179661954794), 'edges': 231, 'secs': 14.996421813964844}
+                   test  subset  seed       pvs         t  edges       secs  universe
+0  E3 verbal confidence    high     0  0.000060  2.114661    231  19.740381  nifty200
+1  E3 verbal confidence  medium     0  0.000019  1.170990    231  17.005121  nifty200
+2  E3 verbal confidence    high     1  0.000060  2.114661    231  24.788323  nifty200
+3  E3 verbal confidence  medium     1  0.000031  2.723905    231  14.083747  nifty200
+4  E3 verbal confidence    high     2  0.000060  2.114661    231  22.543889  nifty200
+5  E3 verbal confidence  medium     2  0.000023  2.416318    231  14.996422  nifty200

@@ -1008,3 +1008,116 @@ LLM's training cutoff? Run by `make challengers` (`ripple.model.challengers`).
   the button now redirects to Google's sign-in page.
 - Google OAuth app published (In production) with homepage and a public privacy notice at
   `?page=privacy`; only name and e-mail are requested, so no Google verification is needed.
+
+## Research add-on: predictive-validity audit of LLM-built graphs - pre-registered (2026-12-02, before any run)
+
+**Gap (literature check, 2026-12-02).** Work on LLM-extracted relation graphs evaluates them
+against gold labels (precision/F1), with LLM judges, ontology conformance, or a trading backtest.
+LLM priors refined by event data already exist (LMT, arXiv:2606.09892; PRCD-MAP,
+arXiv:2605.01669) and so do name-masking look-ahead tests (Glasserman & Lin, arXiv:2309.17322);
+those are not claimed. Not found: a label-free score for an LLM-built graph that (a) is
+calibrated against degree-preserving null graphs, (b) is shown to fall as the graph is
+corrupted by known amounts, and (c) is used to test which of the LLM's own uncertainty signals
+mark reliable edges. Search terms and hits go in `results/research/literature.csv`.
+
+**Score (PVS, predictive-validity score):** walk-forward (2019-2026) log-likelihood gain per
+firm-day of the typed graph Hawkes model with a graph G over the same model without a graph
+(the existing `hawkes.walk_forward` / `gain_test`), S&P 500 primary, Nifty 200 secondary.
+
+- **E1 Sensitivity (is PVS a measuring instrument?).** Rewire a fraction p in {0, 0.25, 0.5,
+  0.75, 1.0} of the LLM graph's edges by degree-preserving double-edge swaps within each layer
+  (2 seeds per p > 0). Pass: PVS falls monotonically on average (Spearman rho between p and PVS
+  < -0.8) and PVS(p = 0) exceeds every PVS(p >= 0.5).
+- **E2 Relation types.** Same edges, relation labels permuted across edges (layer sizes kept).
+  Reported either way: does the typing carry information beyond the edges? (Earlier: typed and
+  untyped tie in accuracy, so a tie is expected.)
+- **E3 Verbal confidence.** Size-matched subgraphs of high- vs medium-confidence edges (equal
+  edge counts by seeded random subsampling of the larger set, 3 draws). Reported: PVS per
+  subgraph. Claim only if high > medium in all 3 draws in both markets.
+- **E4 Order-swap self-consistency (text-only uncertainty).** Relabel every linked pair with
+  Firm A / Firm B swapped (same model, prompt and schema; cost under the existing cap). An edge
+  is *consistent* if the relation type is unchanged. Size-matched PVS of consistent vs
+  inconsistent edges (3 draws). Pass: consistent > inconsistent in all 3 draws, primary market.
+  If it passes, test a *text-only refined graph* (inconsistent edges dropped) against the full
+  graph on PVS; adopt it for the product only if PVS does not fall (sparser graph, no loss).
+  The refinement uses no price data, so the graph stays "built from text only, frozen before
+  testing".
+
+### Results E1-E4 (ran as registered) and E5 registration (2026-12-02)
+- **E1 PASS both markets.** PVS falls steadily with rewiring: S&P 2.85 -> ~1.92 -> ~1.10 ->
+  ~0.46 -> ~0.18 (x1e-4, p = 0, .25, .5, .75, 1; mean of 2 seeds); Nifty 1.43 -> ~0.95 ->
+  ~0.50 -> ~0.09 -> ~0.02. PVS(0) beats every p >= 0.5. (`results/research/sensitivity_*.csv`)
+- **E2:** permuting relation types leaves PVS unchanged (S&P 2.83/3.03 vs 2.85; Nifty 1.44/1.48
+  vs 1.43): the edges carry the information, the type labels do not.
+- **E3 PASS both markets:** high-confidence edges beat size-matched medium ones in all 3 draws
+  (S&P 1.76 vs 0.45-0.49; Nifty 0.60 vs 0.19-0.31, x1e-4).
+- **E4 PASS (narrowly), refined graph NOT adopted.** Order-swap relabelling (Haiku, $0.26 S&P,
+  $0.09 Nifty): relation type unchanged for 63.9% / 62.4% of edges. Type-consistent edges beat
+  inconsistent ones in all 3 draws (S&P 1.14-1.51 vs 1.04; Nifty 0.52-0.85 vs 0.27), but the
+  type-consistent-only graph loses PVS (S&P 2.85 -> 2.14; Nifty 1.43 -> 1.38), so the rule keeps
+  the full graph.
+- **E4b (exploratory, defined after E2/E4):** "existence consistency" = the swapped label is not
+  `unrelated`. 87.9% / 91.2% of edges survive the swap. Edges that do not survive carry ~no
+  signal (S&P 0.06 x1e-4, t = 1.5; Nifty 0.002, t = 0.03) vs size-matched surviving edges
+  (S&P 0.42-0.72, t 2.9-4.1; Nifty -0.13 to 0.32, small sample of 67 edges).
+- **E5 registered now (before running):** text-only refined graph = drop edges the LLM calls
+  `unrelated` when the order is swapped. Adopt it for the product if its PVS is not lower than
+  the full graph's in both markets. Because the rule was derived from E4b on the same data,
+  any adoption is reported as exploratory-derived, with the live record as the clean test.
+- **E5 PASS, adopted.** Swap-stable graph vs full graph, PVS x1e-4: S&P 2.96 vs 2.85
+  (t 6.16 vs 5.92; 1,917 vs 2,182 edges); Nifty 1.54 vs 1.43 (t 3.94 vs 3.76; 698 vs 765).
+  The product now uses it: `ripple.graph.refine.swap_stable()` is applied wherever the monitor
+  loads the graph (scan, build/calibrate/refit, app data); swap labels are frozen as
+  `graph/swap_check_{u}.csv` and hashed in GRAPH.lock (existing hashes unchanged). The live
+  Hawkes parameters were refit on it (`make refit`). The Indian mid/small-cap graph has no swap
+  check yet and is used unchanged. Exploratory-derived (E4b on the same data); the live record
+  is the clean test.
+- **Novelty check after results** (`results/research/literature.csv`, 9 queries): order-swap
+  checks of LLM judges, self-consistency as uncertainty, LLM priors refined by event data and
+  null-model likelihood comparisons all exist and are not claimed. Not found: an order-swap
+  filter for LLM-extracted relation edges validated by label-free downstream predictive
+  validity, or a label-free graph score shown to fall with controlled corruption.
+
+### Correction and control tests (2026-12-02, registered before running)
+- **Correction.** The entries above overstate two things. (1) The swap filter was chosen after
+  seeing price-based results (E4b), so the cleaned graph is NOT "frozen before testing"; only
+  the original graph is. (2) E5 only required "not lower": no significance test and no control.
+  E1 (score falls under rewiring) is a sanity check, not a discovery. The literature search was
+  ten web queries read as snippets, so it supports "we did not find", not "does not exist".
+- **C1 paired test:** log-likelihood of swap-stable graph minus full graph, day-clustered t
+  (`gain_test`). Claim "improves" only if one-sided p < 0.05 in both markets.
+- **C2 random control:** drop the same number of links at random (10 seeds). Claim "better than
+  random pruning" only if swap-stable PVS exceeds all 10 in that market.
+- **C3 confidence control:** drop the same number of lowest-confidence links (ties random, 5
+  seeds). Claim "adds to the LLM's own confidence" only if swap-stable exceeds all 5.
+- **C4 confidence-matched value:** dropped links vs kept links with the same confidence mix
+  (10 draws, same size). Claim "low-value links" only if kept > dropped in at least 9 of 10.
+- **C5 after cutoff:** PVS of full and swap-stable graphs before / from 2026-07-01 (report only).
+- **Control results.** C1 fails in both markets (p = 0.103 / 0.125). C2 passes in both (10 of 10).
+  C3: 2 of 5 (S&P, fail), 5 of 5 (Nifty). C4 passes in both (10 of 10). C5: after the cutoff the
+  full-graph score is negative in the S&P (t = -1.4) and positive in the Nifty (t = 1.9).
+- **C6 second, independent check (registered before running):** excess |SAR| on days 1-5 after
+  3-sigma shocks (the volatility-study measure, no Hawkes model): kept minus withdrawn links, all
+  and with withdrawn links' confidence mix (reweighted); high minus medium confidence. Date-
+  clustered t. "Agrees" only if the sign is positive with one-sided p < 0.05.
+- **C7 descriptive:** how labels change under the swap, and withdrawal rate by confidence,
+  relation and text similarity.
+
+## Accounts, portfolio page, bot and menu trim (2026-12-03)
+
+- **Saved data is one JSON document per person** (holdings, watchlist, own price lines), in
+  `live/userstore.py`. Disk by default; Supabase over plain HTTP when its two settings exist.
+  Reason: the free host's disk is wiped on restart. Supabase was tested against a fake server
+  only; no real project has been connected.
+- **Sign out shows only when signed in with Google.** Guests see "Start over". Guest holdings
+  do not carry over a Google sign-in because the redirect starts a new session.
+- **Own price lines** replace the hope that TradingView drawings persist (the free widget
+  cannot save them).
+- **Zerodha removed from the app** (broker functions kept in `live/brokers.py`, unused).
+- **Scorecard, full link map and method merged** into "About & evidence": they are the same for
+  every user, so they left the menu. My portfolio has a map of the user's own holdings.
+- **Telegram bot** (`pipeline/bot.py`): long polling, no new dependency, answers one chat only.
+  Runs in the hosted app's background thread, from `make bot`, or once per session check.
+- **Session check every 30 minutes** with a remembered list of sent shocks (Actions cache),
+  instead of twice a day. GitHub may start scheduled runs late.
+- Error messages from Telegram never include the request URL, because it contains the token.
