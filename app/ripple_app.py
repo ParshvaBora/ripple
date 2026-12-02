@@ -388,6 +388,24 @@ def change_holdings() -> None:
 
 
 qp = st.query_params
+if qp.get("page") == "privacy":  # public privacy notice (linked from Google's consent screen)
+    st.markdown(
+        "## Ripple - privacy notice\n"
+        "- **Google sign-in** gives Ripple your name and e-mail address. They are used only to "
+        "keep your holdings list under your account; the list is stored in a folder named by a "
+        "one-way hash of your e-mail, so the address itself is not written to disk.\n"
+        "- **Without signing in**, holdings you enter stay in your browser session and are not "
+        "saved on the server.\n"
+        "- **Broker import** (Zerodha, Upstox) is read-only; access tokens stay in memory and are "
+        "never stored.\n"
+        "- Ripple has no ads or tracking and never sells or shares your data. Prices, news and "
+        "filings are fetched from public sources (Yahoo Finance, Google News, SEC EDGAR).\n"
+        "- The free host's disk is not permanent, so saved lists can be lost on a restart.\n"
+        "- Questions or deletion requests: open an issue at "
+        "https://github.com/ParshvaBora/ripple/issues.\n\n"
+        "Ripple is a student research project. Analytics only, not investment advice."
+    )
+    st.stop()
 if qp.get("page") in PAGES:  # deep link, e.g. ?page=stocks (bookmarks, report screenshots)
     ss["page"] = qp["page"]
     del st.query_params["page"]
