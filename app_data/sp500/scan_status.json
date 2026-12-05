@@ -1,9 +1,9 @@
 {
- "last_trading_day": "2026-12-03",
+ "last_trading_day": "2026-12-04",
  "market_wide_day": false,
- "shocks_in_window": 16,
- "new_alerts": 90,
+ "shocks_in_window": 17,
+ "new_alerts": 1,
  "live_alerts_in_evidence": 22,
- "scanned_at": "2026-12-03",
- "index_sd_pct": 0.9445327298274424
+ "scanned_at": "2026-12-05",
+ "index_sd_pct": 0.9491420989074963
 }
